@@ -10,6 +10,7 @@ import GitSha from './src/domain/value-objects/GitSha.js';
 import GitRef from './src/domain/value-objects/GitRef.js';
 import GitSignature from './src/domain/value-objects/GitSignature.js';
 import CommandRetryPolicy from './src/domain/value-objects/CommandRetryPolicy.js';
+import GitChangedFile from './src/domain/value-objects/GitChangedFile.js';
 
 // Entities
 import GitBlob from './src/domain/entities/GitBlob.js';
@@ -65,6 +66,7 @@ export {
   GitSha,
   GitRef,
   GitSignature,
+  GitChangedFile,
   GitBlob,
   GitTree,
   GitPersistenceService,
@@ -380,6 +382,19 @@ export default class GitPlumbing {
     return await this.executeStream({
       args: ['prune', '--dry-run', '--verbose', '--no-progress', `--expire=${expiry}`],
     });
+  }
+
+  /**
+   * Lists the files changed between two commits, with line counts.
+   * @param {Object} options
+   * @param {GitSha|string} options.base
+   * @param {GitSha|string} options.head
+   * @param {boolean} [options.renames=true]
+   * @param {number} [options.maxBytes]
+   * @returns {Promise<GitChangedFile[]>}
+   */
+  async changedFiles(_options = {}) {
+    throw new Error('not implemented');
   }
 
   /**
