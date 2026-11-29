@@ -21,9 +21,20 @@ command or session completes and what a timeout reports.
   `core.attributesFile=/dev/null`, and a plumbing-owned git directory in place
   of the repository's, so the clone's configuration and `info/attributes` do
   not reach a merge, while the committed `.gitattributes` at `attributesFrom`
-  do (`--attr-source`). A git without `--stdin` or `--attr-source`, a SHA-256
-  repository, or a session runner without the new `isolation` capability is an
-  `UnsupportedCapabilityError` (git-stunts/plumbing#27).
+  do (`--attr-source`). Replace refs and `info/grafts` are therefore ignored,
+  and `core.sharedRepository` is not honoured. It needs git 2.43 or later
+  (`merge-tree --stdin` arrived in 2.39 and `--attr-source` in 2.41, but 2.41
+  and 2.42 crash on the two together; git commit e95bafc52f). An older git, a
+  SHA-256 repository, a shallow clone, a partial clone, or a session runner
+  without the new `isolation` capability is an `UnsupportedCapabilityError` at
+  open (git-stunts/plumbing#27).
+- `terminate()` on a merge-tree session rejects the running and every queued
+  call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
+  plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps
+  its code when git also wrote to stderr; git dying of a signal is
+  `MERGE_TREE_FAILED`.
+- The plumbing-owned git directory is held in the live-resource registry, so
+  it is removed when the process exits or is signalled with a session open.
 - `CommandSanitizer` allows `merge-tree` with the session's flags only.
 - Session runners accept an optional `isolation` option and declare it through
   `sessionRunner.capabilities`; `ByteReader.readUntil()` reads NUL-terminated

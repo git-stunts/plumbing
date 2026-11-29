@@ -7,7 +7,7 @@ import ShellRunner from '../ShellRunner.js';
 import InvalidArgumentError from '../src/domain/errors/InvalidArgumentError.js';
 import UnsupportedCapabilityError from '../src/domain/errors/UnsupportedCapabilityError.js';
 
-// Medium: real git (2.40 or later) on a fresh repository per test, built from
+// Medium: real git (2.43 or later) on a fresh repository per test, built from
 // objects, so no index, working tree or checkout is involved.
 // Oracle: git-stunts/plumbing#27 and flyingrobots/footprint ADR 0001. Each
 // isolation test first shows, with a plain `git merge-tree` in the same
@@ -412,7 +412,7 @@ describe('merge-tree session capability', () => {
   });
 
   it('refuses a git without --attr-source as UnsupportedCapabilityError', async () => {
-    // A stand-in for git 2.39, which knows neither --attr-source nor merge-tree --stdin:
+    // A stand-in for a git before 2.41, which does not know --attr-source:
     // it refuses an unknown global option exactly as git.c does.
     const oldGit = path.join(scratch, 'git');
     fs.writeFileSync(

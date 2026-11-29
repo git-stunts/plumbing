@@ -1,6 +1,7 @@
 import GitPlumbingError from '../../domain/errors/GitPlumbingError.js';
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
+import SessionTerminatedError from '../../domain/errors/SessionTerminatedError.js';
 import UnsupportedCapabilityError from '../../domain/errors/UnsupportedCapabilityError.js';
 import GitSha from '../../domain/value-objects/GitSha.js';
 import GitMergeResult from '../../domain/value-objects/GitMergeResult.js';
@@ -35,6 +36,12 @@ const OPERATION = 'GitMergeTreeSession.mergeMany';
  * path, and an empty field (`NUL`): status `1` is clean and `0` conflicted.
  * git cannot answer some merges at all (unrelated histories, a missing
  * commit): it stops, and the call fails.
+ *
+ * A failure is named by whoever caused it. git stopping on its own is
+ * `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`; a deadline is
+ * `SESSION_TIMED_OUT`; `terminate()` is `SESSION_TERMINATED`, for the running
+ * call and every queued one. A failure plumbing raised itself (an answer budget,
+ * a malformed answer) stays that failure, whatever git wrote to stderr.
  */
 export default class GitMergeTreeSession {
   /**
@@ -47,6 +54,7 @@ export default class GitMergeTreeSession {
     this._open = open;
     this._release = release;
     this._closed = false;
+    this._terminated = false;
     this._closePromise = null;
     this._tail = Promise.resolve();
     this._current = null;
@@ -81,6 +89,12 @@ export default class GitMergeTreeSession {
     }
     return await this._serialize(async () => {
       const session = await this._open();
+      if (this._terminated) {
+        // terminate() ran while git was starting.
+        session.terminate();
+        await session.finished.catch(() => {});
+        throw new SessionTerminatedError(OPERATION, { index: 0 });
+      }
       this._current = session;
       const reader = new ByteReader(session.stdout);
       try {
@@ -109,11 +123,13 @@ export default class GitMergeTreeSession {
   }
 
   /**
-   * Stops a running call's git process, then releases the session.
+   * Abandons the session: stops a running call's git process, rejects it and
+   * every queued call with `SessionTerminatedError`, then releases the session.
    * @returns {Promise<void>}
    */
   async terminate() {
     this._closed = true;
+    this._terminated = true;
     this._current?.terminate();
     await this.close();
   }
@@ -140,18 +156,48 @@ export default class GitMergeTreeSession {
       session.terminate();
       const result = await session.finished;
       await writing;
-      throw explain(result, results.length, OPERATION) ?? error;
+      throw this._failure(error, result, results.length);
     }
     const writeError = await writing;
     const result = await session.finished;
     if (writeError !== null || result.code !== 0) {
-      throw (
-        explain(result, results.length, OPERATION) ??
-        writeError ??
-        new GitProtocolError(`git merge-tree exited ${result.code}`, OPERATION, { result })
+      throw this._failure(
+        writeError ?? new GitProtocolError(`git merge-tree exited ${result.code}`, OPERATION, { result }),
+        result,
+        results.length,
+        true
       );
     }
     return Object.freeze(results);
+  }
+
+  /**
+   * Names a failed call by its cause.
+   * @param {Error} error - What the call saw.
+   * @param {Object} result - git's completion.
+   * @param {number} answered - Answers read before the failure.
+   * @param {boolean} [gitEnded=false] - Whether every answer was read before git failed.
+   * @returns {Error}
+   * @private
+   */
+  _failure(error, result, answered, gitEnded = false) {
+    if (this._terminated) {
+      return new SessionTerminatedError(OPERATION, { index: answered });
+    }
+    if (result.timedOut) {
+      return new GitPlumbingError('git merge-tree was stopped at its deadline', OPERATION, {
+        index: answered,
+        exitCode: result.code,
+        stderr: result.stderr,
+        code: 'SESSION_TIMED_OUT',
+      });
+    }
+    // git stopped answering, or failed after answering: its exit says why.
+    // Anything else is plumbing's own failure, and stays that failure.
+    if (gitEnded || stoppedAnswering(error)) {
+      return explain(result, answered, OPERATION) ?? error;
+    }
+    return error;
   }
 
   /** @private */
@@ -205,24 +251,33 @@ export default class GitMergeTreeSession {
     if (this._closed) {
       throw new GitProtocolError('merge-tree session is closed', OPERATION);
     }
-    const current = this._tail.then(operation);
+    const current = this._tail.then(() => {
+      // A call queued before terminate() never starts git.
+      if (this._terminated) {
+        throw new SessionTerminatedError(OPERATION, { index: 0 });
+      }
+      return operation();
+    });
     this._tail = current.catch(() => {});
     return await current;
   }
 }
 
 /**
- * Turns git's own exit into a typed failure, or `null` when git did not
- * stop on its own (plumbing stopped it after a protocol failure).
+ * Whether git closed its output before answering every merge.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function stoppedAnswering(error) {
+  return error instanceof GitProtocolError && error.details?.reason === 'end-of-output';
+}
+
+/**
+ * Turns git's own failing exit into a typed failure, or `null` when git
+ * exited 0.
  */
 function explain(result, answered, operation) {
-  const details = { code: undefined, index: answered, exitCode: result.code, stderr: result.stderr };
-  if (result.timedOut) {
-    return new GitPlumbingError('git merge-tree was stopped at its deadline', operation, {
-      ...details,
-      code: 'SESSION_TIMED_OUT',
-    });
-  }
+  const details = { index: answered, exitCode: result.code, signal: result.signal ?? null, stderr: result.stderr };
   if (result.code === UNSUPPORTED_EXIT_CODE && UNSUPPORTED.test(result.stderr)) {
     return new UnsupportedCapabilityError(CAPABILITY, operation, { stderr: result.stderr });
   }
@@ -232,13 +287,11 @@ function explain(result, answered, operation) {
       code: 'MERGE_UNRELATED_HISTORIES',
     });
   }
-  if (result.terminated && result.stderr.trim() === '') {
+  if (result.code === 0 && !result.signal) {
     return null;
   }
-  if (result.code === 0) {
-    return null;
-  }
-  return new GitPlumbingError(`git merge-tree failed: ${result.stderr.trim()}`, operation, {
+  const reason = result.stderr.trim() || (result.signal ? `killed by ${result.signal}` : `exit ${result.code}`);
+  return new GitPlumbingError(`git merge-tree failed: ${reason}`, operation, {
     ...details,
     code: 'MERGE_TREE_FAILED',
   });

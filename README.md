@@ -176,14 +176,32 @@ exact bytes. git cannot answer unrelated histories (unless the session is opened
 with `allowUnrelatedHistories: true`) or a missing commit; it stops, and the
 call fails with `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`; the next
 call starts a new process. `timeout` is the deadline of each call's process,
-which then fails with `SESSION_TIMED_OUT`. A process is not kept open between
-calls because git before 2.49 holds its `--stdin` answers until its input
-closes. `mergeMany()` takes up to 4,096 pairs and retains
-at most `maxBytes` of answers (10 MiB by default). It needs a git with
-`merge-tree --stdin` (git 2.40 and later) and the global `--attr-source` option
-(git 2.39 has neither), a SHA-1 repository, and a session
-runner that declares the `isolation` capability; anything else is an
-`UnsupportedCapabilityError`, never a silent fall back to the user's attributes.
+which then fails with `SESSION_TIMED_OUT`. `terminate()` rejects the running
+call and every queued call with `SessionTerminatedError`
+(`SESSION_TERMINATED`), and no queued call starts git. A failure plumbing
+raises itself keeps its own code whatever git wrote to stderr:
+`OUTPUT_LIMIT_EXCEEDED` for answers past `maxBytes`, `GIT_PROTOCOL_ERROR` for
+a malformed answer. A process is not kept open between calls because git
+before 2.49 holds its `--stdin` answers until its input closes. `mergeMany()`
+takes up to 4,096 pairs and retains at most `maxBytes` of answers (10 MiB by
+default).
+
+The session needs git 2.43 or later, read from `git --version`.
+`merge-tree --stdin` arrived in git 2.39 and the global `--attr-source` option
+in git 2.41, but git 2.41 and 2.42 crash when the two are combined; git 2.43.0
+carries the fix (git commit e95bafc52f). It also needs a SHA-1 repository that
+is neither a shallow clone nor a partial clone (a promisor remote or
+`extensions.partialClone`), because the plumbing-owned git directory has no
+`shallow` file and no remotes, and a session runner that declares the
+`isolation` capability. Anything else is an `UnsupportedCapabilityError` at
+open, never a silent fall back to the user's attributes.
+
+Because the repository's own git directory is not read, replace refs
+(`refs/replace/`) and `info/grafts` are ignored: a merge sees the commits as
+written. `core.sharedRepository` is not honoured either, so result trees are
+written with the default permissions of the process's umask. The plumbing-owned
+directory is removed on `close()`, and also when the process exits or is ended
+by SIGINT, SIGTERM or SIGHUP with a session still open.
 
 Sessions have no implicit timeout. Their owner must call `close()` for orderly
 completion or `terminate()`/`abort()` when abandoning work. Plumbing owns the

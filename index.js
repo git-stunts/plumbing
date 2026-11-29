@@ -23,6 +23,7 @@ import GitObjectMissingError from './src/domain/errors/GitObjectMissingError.js'
 import GitProtocolError from './src/domain/errors/GitProtocolError.js';
 import InvalidArgumentError from './src/domain/errors/InvalidArgumentError.js';
 import UnsupportedCapabilityError from './src/domain/errors/UnsupportedCapabilityError.js';
+import SessionTerminatedError from './src/domain/errors/SessionTerminatedError.js';
 import CommandSanitizer from './src/domain/services/CommandSanitizer.js';
 import ShellRunnerFactory from './src/infrastructure/factories/ShellRunnerFactory.js';
 import GitRepositoryService from './src/domain/services/GitRepositoryService.js';
@@ -40,6 +41,12 @@ import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
 import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
 import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
+
+/**
+ * git 2.41 and 2.42 accept `--attr-source` with `merge-tree` but segfault on it;
+ * git 2.43.0 carries the fix (git commit e95bafc52f).
+ */
+const MERGE_TREE_MIN_GIT = Object.freeze([2, 43]);
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -79,6 +86,7 @@ export {
   GitProtocolError,
   InvalidArgumentError,
   UnsupportedCapabilityError,
+  SessionTerminatedError,
   CommandSession,
   GitCatFileSession,
   GitFastImportSession,
@@ -416,14 +424,34 @@ export default class GitPlumbing {
       throw new UnsupportedCapabilityError('isolated sessions', operation);
     }
 
-    const [objectDirectory, objectFormat] = (
+    await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
+    const [objectDirectory, objectFormat, shallow] = (
       await this.execute({
-        args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
+        args: [
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-path',
+          'objects',
+          '--show-object-format',
+          '--is-shallow-repository',
+        ],
       })
     ).split('\n');
     if (objectFormat !== 'sha1') {
       throw new UnsupportedCapabilityError(`merge-tree sessions in ${objectFormat} repositories`, operation, {
         objectFormat,
+      });
+    }
+    // The private git directory has no `shallow` file and no remotes: git
+    // would read a shallow or partial clone's objects as if they were complete.
+    if (shallow === 'true') {
+      throw new UnsupportedCapabilityError('merge-tree sessions in shallow clones', operation, {
+        shallow: true,
+      });
+    }
+    if (await this._isPartialClone()) {
+      throw new UnsupportedCapabilityError('merge-tree sessions in partial clones', operation, {
+        partialClone: true,
       });
     }
 
@@ -449,6 +477,44 @@ export default class GitPlumbing {
         }),
       release: async () => await directory.dispose(),
     });
+  }
+
+  /**
+   * Refuses a git older than `minimum`, read from `git --version`.
+   * @param {[number, number]} minimum - Major and minor version.
+   * @param {string} capability
+   * @param {string} operation
+   * @private
+   */
+  async _requireGitVersion([major, minor], capability, operation) {
+    const reported = await this.execute({ args: ['--version'] });
+    const match = /^git version (\d+)\.(\d+)/u.exec(reported);
+    const version = match ? [Number(match[1]), Number(match[2])] : null;
+    if (version === null || version[0] < major || (version[0] === major && version[1] < minor)) {
+      throw new UnsupportedCapabilityError(`${capability} (git ${major}.${minor} or later)`, operation, {
+        gitVersion: reported,
+      });
+    }
+  }
+
+  /**
+   * Whether the repository is a partial clone: `extensions.partialClone` is set
+   * or a remote is a promisor, as git's own `repo_has_promisor_remote()` reads it.
+   * @returns {Promise<boolean>}
+   * @private
+   */
+  async _isPartialClone() {
+    const extension = await this.executeWithStatus({ args: ['config', '--get', 'extensions.partialClone'] });
+    if (extension.status === 0 && extension.stdout !== '') {
+      return true;
+    }
+    const promisors = await this.executeWithStatus({
+      args: ['config', '--type=bool', '--get-regexp', '^remote\\..*\\.promisor$'],
+    });
+    return (
+      promisors.status === 0 &&
+      promisors.stdout.split('\n').some((line) => line.trim().endsWith(' true'))
+    );
   }
 
   /**
