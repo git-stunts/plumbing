@@ -16,6 +16,7 @@ import './ShellRunner.test.js';
 import './CommandSession.test.js';
 import './SessionRunnerResultSchema.test.js';
 import './NodeSessionLifecycle.test.js';
+import './ProcessGroupDeadline.test.js';
 import './StreamCompletion.test.js';
 import './Streaming.test.js';
 import './domain/entities/GitCommit.test.js';
