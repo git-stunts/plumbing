@@ -8,6 +8,7 @@ import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 import EnvironmentPolicy from '../../../domain/services/EnvironmentPolicy.js';
 import BoundedTextCollector from '../../BoundedTextCollector.js';
 import FailedSessionRunnerResult from '../../FailedSessionRunnerResult.js';
+import { SESSION_ISOLATION } from '../../../ports/CommandSessionRunnerPort.js';
 import ProcessDeadline from '../../ProcessDeadline.js';
 import StoppableWebStream from '../../StoppableWebStream.js';
 
@@ -21,6 +22,9 @@ const PROCESS_GROUPS = globalThis.process?.platform !== 'win32';
  * Executes shell commands using Bun.spawn and always returns a stream.
  */
 export default class BunShellRunner {
+  /** Session options this runner honours beyond the base contract. */
+  static capabilities = Object.freeze([SESSION_ISOLATION]);
+
   /**
    * Signals the child's whole process group, falling back to the child alone.
    * @param {import('bun').Subprocess} child
@@ -79,11 +83,12 @@ export default class BunShellRunner {
    * Opens a long-lived duplex command session.
    * @type {import('../../../ports/CommandSessionRunnerPort.js').CommandSessionRunner}
    */
-  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides }) {
+  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides, isolation }) {
     const baseEnv = EnvironmentPolicy.filter(globalThis.process?.env || {});
-    const env = envOverrides
+    const callerEnv = envOverrides
       ? { ...baseEnv, ...EnvironmentPolicy.filterOverrides(envOverrides) }
       : baseEnv;
+    const env = isolation ? EnvironmentPolicy.isolate(callerEnv, isolation) : callerEnv;
     let child;
     try {
       child = BunShellRunner._spawn(command, args, cwd, env);

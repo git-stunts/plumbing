@@ -14,6 +14,18 @@ export const SessionRunnerOptionsSchema = z.object({
   env: z.record(z.string(), z.string()).optional(),
   maxStderrBytes: z.number().int().positive().default(DEFAULT_MAX_STDERR_SIZE),
   timeout: z.number().int().positive().max(2_147_483_647).optional(),
+  /**
+   * Runs the session with no user configuration (`EnvironmentPolicy.isolate`).
+   * Plumbing sets it for its own sessions only; a runner that honours it
+   * declares the `isolation` capability.
+   */
+  isolation: z
+    .object({
+      gitDir: z.string().min(1),
+      objectDirectory: z.string().min(1),
+    })
+    .strict()
+    .optional(),
 });
 
 /**

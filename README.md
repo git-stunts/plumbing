@@ -137,6 +137,51 @@ poisons the session.
 `noDeref` is explicit; on the minimum supported Git, consumers must retain any
 separate symbolic-ref safety check they require.
 
+### Batched Merge Answers
+
+`openMergeTreeSession()` answers many "do these two commits merge cleanly?"
+questions through one `git merge-tree --write-tree --stdin` process, and the
+answer depends on the repository, not on whoever runs it:
+
+```javascript
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-repo' });
+const merges = await plumbing.openMergeTreeSession({ attributesFrom: mergeBaseSha });
+
+try {
+  const results = await merges.mergeMany([
+    { ours: a, theirs: b },
+    { ours: a, theirs: c },
+  ]);
+  for (const result of results) {
+    // { kind: 'clean', tree } or { kind: 'conflicted', tree, paths }
+  }
+} finally {
+  await merges.close();
+}
+```
+
+Plumbing runs the session with no user configuration: no global or system
+configuration, no system attributes, `core.attributesFile` pinned to
+`/dev/null`, and a plumbing-owned git directory in place of the repository's,
+so neither the clone's `.git/config` (merge drivers, `merge.*`) nor its
+`info/attributes` reaches a merge. Objects are still read from, and result trees
+written to, the repository's object store. The committed `.gitattributes` at
+`attributesFrom` (a commit, usually the merge base) do apply, through
+`--attr-source`; a caller with several merge bases opens one session for each.
+
+A conflicted merge lists its paths, which may be none: a directory-rename split
+is `conflicted` with empty `paths`. `paths` are UTF-8 text and `pathBytes` the
+exact bytes. git cannot answer unrelated histories (unless the session is opened
+with `allowUnrelatedHistories: true`) or a missing commit; it stops, and the
+call fails with `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`, ending the
+session. A session opened with a `timeout` fails with `SESSION_TIMED_OUT` once
+its deadline has stopped git. `mergeMany()` takes up to 4,096 pairs and retains
+at most `maxBytes` of answers (10 MiB by default). It needs a git with
+`merge-tree --stdin` (git 2.40 and later) and the global `--attr-source` option
+(git 2.39 has neither), a SHA-1 repository, and a session
+runner that declares the `isolation` capability; anything else is an
+`UnsupportedCapabilityError`, never a silent fall back to the user's attributes.
+
 Sessions have no implicit timeout. Their owner must call `close()` for orderly
 completion or `terminate()`/`abort()` when abandoning work. Plumbing owns the
 process and Git protocol mechanics only; callers such as `@git-stunts/git-cas`

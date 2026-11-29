@@ -4,6 +4,7 @@
 
 import { RunnerOptionsSchema, DEFAULT_MAX_BUFFER_SIZE } from './src/ports/RunnerOptionsSchema.js';
 import { SessionRunnerOptionsSchema } from './src/ports/SessionRunnerOptionsSchema.js';
+import { SESSION_ISOLATION } from './src/ports/CommandSessionRunnerPort.js';
 
 // Value Objects
 import GitSha from './src/domain/value-objects/GitSha.js';
@@ -37,7 +38,8 @@ import GitCatFileSession from './src/infrastructure/protocols/GitCatFileSession.
 import GitFastImportSession from './src/infrastructure/protocols/GitFastImportSession.js';
 import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js';
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
-import GitMergeTreeSession from './src/infrastructure/protocols/GitMergeTreeSession.js';
+import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
+import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -84,6 +86,7 @@ export {
   GitUpdateRefSession,
   GitMergeTreeSession,
   GitMergeResult,
+  SESSION_ISOLATION,
   CommandRetryPolicy,
   GitRepositoryService,
 };
@@ -273,6 +276,15 @@ export default class GitPlumbing {
    * @returns {Promise<CommandSession>}
    */
   async openSession({ args, env, maxStderrBytes, timeout }) {
+    return await this._openSession({ args, env, maxStderrBytes, timeout });
+  }
+
+  /**
+   * Opens a session, optionally isolated. Only plumbing's own typed sessions
+   * pass `isolation`; `openSession()` cannot.
+   * @private
+   */
+  async _openSession({ args, env, maxStderrBytes, timeout, isolation }) {
     this.sanitizer.sanitize(args);
     if (typeof this.sessionRunner !== 'function') {
       throw new UnsupportedCapabilityError('duplex command sessions', 'GitPlumbing.openSession');
@@ -285,6 +297,7 @@ export default class GitPlumbing {
         env,
         maxStderrBytes,
         timeout,
+        isolation,
       });
       return new CommandSession(await this.sessionRunner(options));
     } catch (error) {
@@ -380,8 +393,73 @@ export default class GitPlumbing {
    * @param {number} [options.timeout]
    * @returns {Promise<GitMergeTreeSession>}
    */
-  async openMergeTreeSession(_options = {}) {
-    throw new Error('not implemented');
+  async openMergeTreeSession({
+    attributesFrom,
+    allowUnrelatedHistories = false,
+    maxStderrBytes,
+    timeout,
+  } = {}) {
+    const operation = 'GitPlumbing.openMergeTreeSession';
+    const source = commitId(attributesFrom, 'attributesFrom', operation);
+    if (typeof allowUnrelatedHistories !== 'boolean') {
+      throw new InvalidArgumentError('allowUnrelatedHistories must be a boolean', operation, {
+        allowUnrelatedHistories,
+      });
+    }
+    if (typeof this.sessionRunner !== 'function') {
+      throw new UnsupportedCapabilityError('duplex command sessions', operation);
+    }
+    // Fail closed: a runner that ignored the isolation would merge with the
+    // user's configuration and attributes and say nothing.
+    const capabilities = this.sessionRunner.capabilities;
+    if (!Array.isArray(capabilities) || !capabilities.includes(SESSION_ISOLATION)) {
+      throw new UnsupportedCapabilityError('isolated sessions', operation);
+    }
+
+    const [objectDirectory, objectFormat] = (
+      await this.execute({
+        args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
+      })
+    ).split('\n');
+    if (objectFormat !== 'sha1') {
+      throw new UnsupportedCapabilityError(`merge-tree sessions in ${objectFormat} repositories`, operation, {
+        objectFormat,
+      });
+    }
+
+    const directory = await IsolatedGitDirectory.create();
+    let session;
+    try {
+      session = await this._openSession({
+        args: [
+          `--attr-source=${source}`,
+          'merge-tree',
+          '--write-tree',
+          '--stdin',
+          '-z',
+          '--name-only',
+          '--no-messages',
+          ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
+        ],
+        maxStderrBytes,
+        timeout,
+        isolation: { gitDir: directory.path, objectDirectory },
+      });
+    } catch (error) {
+      await directory.dispose();
+      throw error;
+    }
+    const merges = new GitMergeTreeSession(session, { release: () => directory.dispose() });
+    // One trivial merge through the same process proves, before any caller
+    // merge, that this git has --stdin and --attr-source, that the isolated
+    // directory works, and that attributesFrom is a commit.
+    try {
+      await merges.merge({ ours: source, theirs: source });
+    } catch (error) {
+      await merges.terminate().catch(() => {});
+      throw error;
+    }
+    return merges;
   }
 
   /**

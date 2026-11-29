@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Batched, isolated merge answers**: `openMergeTreeSession({ attributesFrom })`
+  keeps one `git merge-tree --write-tree --stdin -z --name-only` process for
+  many merges and returns typed `GitMergeResult` values (`clean` with a tree,
+  `conflicted` with a tree and its paths, possibly none). Plumbing runs it with
+  no user configuration: no global or system configuration or attributes,
+  `core.attributesFile=/dev/null`, and a plumbing-owned git directory in place
+  of the repository's, so the clone's configuration and `info/attributes` do
+  not reach a merge, while the committed `.gitattributes` at `attributesFrom`
+  do (`--attr-source`). A git without `--stdin` or `--attr-source`, a SHA-256
+  repository, or a session runner without the new `isolation` capability is an
+  `UnsupportedCapabilityError` (git-stunts/plumbing#27).
+- `CommandSanitizer` allows `merge-tree` with the session's flags only.
+- Session runners accept an optional `isolation` option and declare it through
+  `sessionRunner.capabilities`; `ByteReader.readUntil()` reads NUL-terminated
+  fields.
+
+### Changed
+
+- The Node test image is `node:20-trixie-slim` (git 2.47.3), like the Bun and
+  Deno images; `node:20-slim` installed git 2.39.5.
+
 ### Fixed
 
 - **Deadlines stop the whole process group**: The Node, Bun, and Deno runners

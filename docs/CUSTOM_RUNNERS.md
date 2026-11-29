@@ -129,6 +129,42 @@ at the session's `timeout` they stop the whole group and end both pipes, and
 Spawn failures are represented by a completed session with a nonzero code and
 an `error`; they do not bypass the `finished` contract.
 
+### Isolated sessions
+
+`SessionRunnerOptions` may also carry `isolation: { gitDir, objectDirectory }`.
+Plumbing sets it only for its own sessions that must not read user
+configuration (`openMergeTreeSession()`); `openSession()` never passes it. A
+runner that honours it sets these variables last, after the inherited
+environment and the caller's overrides, and removes `XDG_CONFIG_HOME`:
+
+| Variable | Value |
+| --- | --- |
+| `GIT_DIR` | `isolation.gitDir`, a plumbing-owned directory whose configuration is the only one git reads |
+| `GIT_OBJECT_DIRECTORY` | `isolation.objectDirectory`, the repository's object store |
+| `GIT_CONFIG_GLOBAL` | `/dev/null` |
+| `GIT_CONFIG_NOSYSTEM` | `1` |
+| `GIT_ATTR_NOSYSTEM` | `1` |
+
+_Table 1. The environment of an isolated session. The built-in runners apply it with `EnvironmentPolicy.isolate()`._
+
+It then declares the capability on its session port:
+
+```javascript
+import { SESSION_ISOLATION } from '@git-stunts/plumbing';
+
+class SshRunner {
+  static capabilities = [SESSION_ISOLATION]; // read by ShellRunnerFactory.createPorts()
+  // ...
+}
+
+// Or, for an injected function:
+openSession.capabilities = [SESSION_ISOLATION];
+```
+
+A session port without the capability makes an isolated session an
+`UnsupportedCapabilityError`, so a runner that would ignore the option never
+runs it unisolated.
+
 Registering a class that implements both methods makes both ports available:
 
 ```javascript
