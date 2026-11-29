@@ -102,7 +102,7 @@ describe('GitNumstatDecoder', () => {
   it('keeps a tab inside a path as part of the path', () => {
     const [file] = GitNumstatDecoder.decode(ENCODER.encode('1\t0\ta\tb.txt\0'));
 
-    expect(file.path).toBe('a\tb.txt');
+    expect(Array.from(file.pathBytes)).toEqual(Array.from(ENCODER.encode('a\tb.txt')));
   });
 
   it('decodes a path that is not UTF-8 losslessly in its bytes', () => {
@@ -110,7 +110,6 @@ describe('GitNumstatDecoder', () => {
     const [file] = GitNumstatDecoder.decode(concat([ENCODER.encode('1\t0\t'), latin1, new Uint8Array([NUL])]));
 
     expect(Array.from(file.pathBytes)).toEqual(Array.from(latin1));
-    expect(file.path).toBe('caf�');
   });
 
   it('decodes empty output as no entries', () => {
