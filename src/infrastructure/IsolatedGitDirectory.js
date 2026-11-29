@@ -8,10 +8,13 @@ const PREFIX = 'git-plumbing-isolated-';
 
 /**
  * Its configuration is the only one git reads in an isolated session: no
- * global or system file, and `core.attributesFile` pinned to the null device so
- * git's default (`$XDG_CONFIG_HOME/git/attributes`) is not read either.
+ * global or system file, `core.attributesFile` pinned to the null device so
+ * git's default (`$XDG_CONFIG_HOME/git/attributes`) is not read either, and
+ * `core.bigFileThreshold` pinned to git's default (512 MiB), above which a
+ * diff treats a file as binary.
  */
-const CONFIG = '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tattributesFile = /dev/null\n';
+const CONFIG =
+  '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tattributesFile = /dev/null\n\tbigFileThreshold = 512m\n';
 
 /**
  * A minimal bare git directory in the system temporary directory.

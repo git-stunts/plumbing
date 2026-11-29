@@ -95,29 +95,46 @@ await stream.finished;
 ### Changed Files Between Two Commits
 
 `changedFiles()` returns one typed, validated `GitChangedFile` per file changed
-between two commits, with added and removed line counts. It runs
-`git diff-tree -r --numstat -z` and decodes git's `-z` records itself, so no
-caller parses git's text:
+between two commits: its status, both modes and both object ids, and its added
+and removed line counts. It runs one
+`git --attr-source=<attributesFrom> diff-tree -r -z --raw --numstat` and
+decodes git's `-z` records itself, so no caller parses git's text:
 
 ```javascript
 const plumbing = await GitPlumbing.createDefault({ cwd: './my-repo' });
 const files = await plumbing.changedFiles({ base: baseSha, head: headSha });
 
-for (const { path, previousPath, added, removed, binary } of files) {
-  // A rename is one entry with previousPath, never a removal plus an addition.
-  // A binary file is binary: true with added and removed both null.
+for (const { status, path, previousPath, mode, previousMode, added, removed, binary } of files) {
+  // status is A, M, D, R, C or T. A rename is one entry with status R, a
+  // similarity score and previousPath, never a removal plus an addition.
+  // mode and previousMode tell a gitlink (160000), a symlink (120000) and a
+  // mode change (100644 to 100755) apart. A binary file is binary: true with
+  // added and removed both null.
 }
 ```
 
-`renames` defaults to `true` (`-M`); `renames: false` passes `--no-renames` and
-reports a rename as a removal and an addition. `diff-tree` is plumbing, so a
-user's `diff.renames`, `diff.algorithm` and `diff.relative` settings do not
-change the result, and paths are always relative to the repository root.
+The answer depends only on the two commits. git runs isolated as the merge-tree
+session does: no global or system configuration, no system attributes, and a
+plumbing-owned git directory in place of the repository's, so neither the
+repository's configuration, its `info/attributes`, `core.attributesFile`, nor
+the working tree's `.gitattributes` is read; `core.bigFileThreshold` is pinned
+to git's default. Attributes come from the committed `.gitattributes` of
+`attributesFrom`, `head` by default, which must exist (`GIT_OBJECT_MISSING`
+otherwise: git itself would silently ignore it).
+
+`renames` defaults to `true` (`-M -l0`, so no `diff.renameLimit` skips
+detection); `renames: false` passes `--no-renames`. git's stderr is never
+dropped: a git that says rename detection was skipped fails with
+`RENAME_DETECTION_SKIPPED`, and any other warning on a successful run with
+`GIT_STDERR_WARNING`. A missing commit or blob is a `GitObjectMissingError`
+(`GIT_OBJECT_MISSING`); any other git failure is `GIT_DIFF_TREE_FAILED`.
 `path` is the path decoded as UTF-8; `pathBytes` (and `previousPathBytes`) hold
-the exact bytes git named, for paths that are not UTF-8. The output is bounded
-by `maxBytes` (default 10 MiB); past it the call fails with
-`OUTPUT_LIMIT_EXCEEDED`. Working-tree diffs, patches and pathspecs are not
-offered.
+the exact bytes git named, as a fresh copy on every read. The output is bounded
+by `maxBytes` (default 10 MiB; past it, `OUTPUT_LIMIT_EXCEEDED`) and git's
+process by `timeout` (default 120 s). It needs git 2.41 or later
+(`--attr-source`), a SHA-1 repository, and a session runner that declares the
+`isolation` capability; anything else is an `UnsupportedCapabilityError`.
+Working-tree diffs, patches and pathspecs are not offered.
 
 ### Persistent Git Protocol Sessions
 

@@ -12,13 +12,24 @@ command or session completes and what a timeout reports.
 
 ### Added
 
-- **Typed changed-files read**: `changedFiles({ base, head, renames })` returns
-  one validated `GitChangedFile` per file changed between two commits, from
-  `git diff-tree -r --numstat -z`, with `-M` or `--no-renames`. A rename is
-  one entry with `previousPath`; a binary file is `binary: true` with `null`
-  counts; `pathBytes` keeps paths that are not UTF-8 exact. Output is bounded
-  by `maxBytes` (`OUTPUT_LIMIT_EXCEEDED`). Porcelain `diff.*` settings do not
-  change the result (git-stunts/plumbing#28).
+- **Typed changed-files read**: `changedFiles({ base, head, renames, attributesFrom })`
+  returns one validated `GitChangedFile` per file changed between two
+  commits, from one isolated
+  `git --attr-source=<attributesFrom> diff-tree -r -z --raw --numstat --no-abbrev`:
+  its status (`A`, `M`, `D`, `R`, `C`, `T`), rename or copy score, both modes
+  and object ids, and its line counts. A rename is one entry with
+  `previousPath`; a binary file is `binary: true` with `null` counts;
+  `pathBytes` and `previousPathBytes` keep paths that are not UTF-8 exact and
+  return copies. The answer depends only on the commits: git runs with the
+  merge-tree session's isolation (no global, system or repository
+  configuration or attributes, no working tree) with `core.bigFileThreshold`
+  pinned and `-l0`, and attributes come from `attributesFrom` (default
+  `head`). git's own configuration does reach plumbing commands such as
+  `diff-tree` (`diff.renameLimit`, `diff.<driver>.binary`, `core.*`); the
+  isolation, not the choice of plumbing command, is what keeps it out.
+  `RENAME_DETECTION_SKIPPED`, `GIT_STDERR_WARNING`, `GIT_OBJECT_MISSING`,
+  `GIT_DIFF_TREE_FAILED` and `OUTPUT_LIMIT_EXCEEDED` name the failures.
+  Needs git 2.41 or later (git-stunts/plumbing#28).
 - **Batched, isolated merge answers**: `openMergeTreeSession({ attributesFrom })`
   answers each `mergeMany()` batch with one
   `git merge-tree --write-tree --stdin -z --name-only` process and returns

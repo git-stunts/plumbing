@@ -1,8 +1,7 @@
 /**
- * @fileoverview Decodes `git diff-tree -r --numstat -z` output into typed entries
+ * @fileoverview Decodes `git diff-tree -r --numstat -z` records
  */
 
-import GitChangedFile from '../value-objects/GitChangedFile.js';
 import GitProtocolError from '../errors/GitProtocolError.js';
 
 const TAB = 0x09;
@@ -24,8 +23,8 @@ const OPERATION = 'GitNumstatDecoder.decode';
  */
 export default class GitNumstatDecoder {
   /**
-   * @param {Uint8Array} bytes - The complete output.
-   * @returns {GitChangedFile[]}
+   * @param {Uint8Array} bytes - The complete numstat records.
+   * @returns {Array<{pathBytes: Uint8Array, previousPathBytes?: Uint8Array, added: number|null, removed: number|null, binary: boolean}>}
    * @throws {GitProtocolError} If the output is not well-formed numstat.
    */
   static decode(bytes) {
@@ -58,7 +57,7 @@ export default class GitNumstatDecoder {
       }
 
       files.push(
-        new GitChangedFile({ pathBytes, previousPathBytes, added, removed, binary: added === null })
+        Object.freeze({ pathBytes, previousPathBytes, added, removed, binary: added === null })
       );
     }
     return files;
