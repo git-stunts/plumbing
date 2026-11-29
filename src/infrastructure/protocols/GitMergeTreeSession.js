@@ -22,32 +22,34 @@ const CAPABILITY = 'git merge-tree --write-tree --stdin with --attr-source';
 const OPERATION = 'GitMergeTreeSession.mergeMany';
 
 /**
- * Typed client for one `git --attr-source=<commit> merge-tree --write-tree
- * --stdin -z --name-only --no-messages` process.
+ * Typed, batched client for `git --attr-source=<commit> merge-tree
+ * --write-tree --stdin -z --name-only --no-messages`.
  *
- * Each request is one line, `<ours> SP <theirs> LF`. Each answer is
- * `<status> NUL <tree> NUL` followed by one `<path> NUL` per conflicted path
- * and an empty field (`NUL`): status `1` is clean and `0` conflicted.
+ * Each `mergeMany()` call runs one git process for its whole batch: it writes
+ * every request, `<ours> SP <theirs> LF`, closes git's input, and reads the
+ * answers while it writes. git before 2.49 holds its answers until its input
+ * closes (git commit 344a107b55, "merge-tree --stdin: flush stdout to avoid
+ * deadlock"), so a process kept open across calls would deadlock there.
+ *
+ * Each answer is `<status> NUL <tree> NUL`, one `<path> NUL` per conflicted
+ * path, and an empty field (`NUL`): status `1` is clean and `0` conflicted.
  * git cannot answer some merges at all (unrelated histories, a missing
- * commit): it stops, and the session with it.
+ * commit): it stops, and the call fails.
  */
 export default class GitMergeTreeSession {
   /**
-   * @param {import('../CommandSession.js').default} session
-   * @param {Object} [options]
-   * @param {function(): Promise<void>} [options.release] - Runs once the process has finished.
+   * @param {Object} options
+   * @param {function(): Promise<import('../CommandSession.js').default>} options.open
+   *   Starts one isolated merge-tree process.
+   * @param {function(): Promise<void>} [options.release] - Runs once, when the session closes.
    */
-  constructor(session, { release = async () => {} } = {}) {
-    this._session = session;
-    this._reader = new ByteReader(session.stdout);
+  constructor({ open, release = async () => {} }) {
+    this._open = open;
+    this._release = release;
     this._closed = false;
     this._closePromise = null;
     this._tail = Promise.resolve();
-    this._failure = null;
-    this._released = session.finished.then(
-      async () => await release(),
-      async () => await release()
-    );
+    this._current = null;
   }
 
   /**
@@ -61,7 +63,7 @@ export default class GitMergeTreeSession {
   }
 
   /**
-   * Merges a bounded batch of commit pairs through the one process, in order.
+   * Merges a bounded batch of commit pairs through one git process, in order.
    * @param {Array<{ours: GitSha|string, theirs: GitSha|string}>} pairs
    * @param {Object} [options]
    * @param {number} [options.maxBytes=DEFAULT_MAX_BUFFER_SIZE] - Bytes of answers retained.
@@ -78,79 +80,84 @@ export default class GitMergeTreeSession {
       return Object.freeze([]);
     }
     return await this._serialize(async () => {
-      // Read while writing: a large batch fills git's output pipe before git
-      // has read all of its input.
-      const writing = this._session.write(batch.input).then(
-        () => null,
-        (error) => error
-      );
-      const budget = { remaining: maxBytes };
-      const results = [];
+      const session = await this._open();
+      this._current = session;
+      const reader = new ByteReader(session.stdout);
       try {
-        for (let index = 0; index < batch.count; index += 1) {
-          results.push(await this._readAnswer(budget));
-        }
-      } catch (error) {
-        // Stop git first: a write git is no longer reading would never settle.
-        const failure = await this._fail(error, results.length);
-        await writing;
-        throw failure;
+        return await this._exchange(session, reader, batch, maxBytes);
+      } finally {
+        this._current = null;
+        await reader.close();
       }
-      const writeError = await writing;
-      if (writeError !== null) {
-        throw await this._fail(writeError, results.length);
-      }
-      return Object.freeze(results);
     });
   }
 
   /**
-   * Closes input and verifies orderly process completion.
+   * Waits for a running call, then releases the session. Repeated calls are harmless.
    * @returns {Promise<void>}
    */
   async close() {
-    if (this._closePromise !== null) {
-      return await this._closePromise;
-    }
     this._closed = true;
-    this._closePromise = (async () => {
+    this._closePromise ??= (async () => {
       try {
         await this._tail;
-        if (this._failure !== null) {
-          return;
-        }
-        await this._session.closeInput();
-        const result = await this._session.finished;
-        if (result.code !== 0) {
-          throw explain(result, null, 'GitMergeTreeSession.close');
-        }
       } finally {
-        await this._reader.close();
-        await this._released;
+        await this._release();
       }
     })();
     return await this._closePromise;
   }
 
   /**
-   * Terminates the process without attempting protocol completion.
+   * Stops a running call's git process, then releases the session.
    * @returns {Promise<void>}
    */
   async terminate() {
     this._closed = true;
-    this._session.terminate();
-    try {
-      await this._session.finished;
-    } finally {
-      await this._reader.close();
-      await this._released;
-    }
+    this._current?.terminate();
+    await this.close();
   }
 
   /** @private */
-  async _readAnswer(budget) {
-    const status = DECODER.decode(await this._readField(budget));
-    const tree = DECODER.decode(await this._readField(budget));
+  async _exchange(session, reader, batch, maxBytes) {
+    // Read while writing: answers can fill git's output pipe before git has
+    // read all of its input.
+    const writing = (async () => {
+      await session.write(batch.input);
+      await session.closeInput();
+    })().then(
+      () => null,
+      (error) => error
+    );
+    const budget = { remaining: maxBytes };
+    const results = [];
+    try {
+      for (let index = 0; index < batch.count; index += 1) {
+        results.push(await this._readAnswer(reader, budget));
+      }
+    } catch (error) {
+      // Stop git first: a write git is no longer reading would never settle.
+      session.terminate();
+      const result = await session.finished;
+      await writing;
+      throw explain(result, results.length, OPERATION) ?? error;
+    }
+    const writeError = await writing;
+    const result = await session.finished;
+    if (writeError !== null || result.code !== 0) {
+      throw (
+        explain(result, results.length, OPERATION) ??
+        writeError ??
+        new GitProtocolError(`git merge-tree exited ${result.code}`, OPERATION, { result })
+      );
+    }
+    return Object.freeze(results);
+  }
+
+  /** @private */
+  async _readAnswer(reader, budget) {
+    const status = DECODER.decode(await this._readField(reader, budget));
+    const tree = DECODER.decode(await this._readField(reader, budget));
     if (status !== CLEAN && status !== CONFLICTED) {
       throw new GitProtocolError(`Malformed merge-tree answer: ${JSON.stringify(status)}`, OPERATION, {
         status,
@@ -158,7 +165,11 @@ export default class GitMergeTreeSession {
       });
     }
     const pathBytes = [];
-    for (let field = await this._readField(budget); field.length > 0; field = await this._readField(budget)) {
+    for (
+      let field = await this._readField(reader, budget);
+      field.length > 0;
+      field = await this._readField(reader, budget)
+    ) {
       pathBytes.push(field);
     }
     try {
@@ -178,8 +189,8 @@ export default class GitMergeTreeSession {
   }
 
   /** @private */
-  async _readField(budget) {
-    const field = await this._reader.readUntil(NUL, MAX_FIELD_BYTES);
+  async _readField(reader, budget) {
+    const field = await reader.readUntil(NUL, MAX_FIELD_BYTES);
     budget.remaining -= field.length + 1;
     if (budget.remaining < 0) {
       throw new GitPlumbingError('merge-tree answers exceed maxBytes', OPERATION, {
@@ -189,23 +200,10 @@ export default class GitMergeTreeSession {
     return field;
   }
 
-  /**
-   * Stops the process, then explains the failure from how git finished.
-   * The session cannot continue: git stops on the merges it cannot answer.
-   * @private
-   */
-  async _fail(error, answered) {
-    this._closed = true;
-    this._session.terminate();
-    const result = await this._session.finished;
-    this._failure = explain(result, answered, OPERATION) ?? error;
-    return this._failure;
-  }
-
   /** @private */
   async _serialize(operation) {
     if (this._closed) {
-      throw this._failure ?? new GitProtocolError('merge-tree session is closed', OPERATION);
+      throw new GitProtocolError('merge-tree session is closed', OPERATION);
     }
     const current = this._tail.then(operation);
     this._tail = current.catch(() => {});
@@ -220,7 +218,7 @@ export default class GitMergeTreeSession {
 function explain(result, answered, operation) {
   const details = { code: undefined, index: answered, exitCode: result.code, stderr: result.stderr };
   if (result.timedOut) {
-    return new GitPlumbingError('merge-tree session stopped at its deadline', operation, {
+    return new GitPlumbingError('git merge-tree was stopped at its deadline', operation, {
       ...details,
       code: 'SESSION_TIMED_OUT',
     });
@@ -235,6 +233,9 @@ function explain(result, answered, operation) {
     });
   }
   if (result.terminated && result.stderr.trim() === '') {
+    return null;
+  }
+  if (result.code === 0) {
     return null;
   }
   return new GitPlumbingError(`git merge-tree failed: ${result.stderr.trim()}`, operation, {

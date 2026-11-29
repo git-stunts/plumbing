@@ -390,7 +390,7 @@ export default class GitPlumbing {
    * @param {GitSha|string} options.attributesFrom - Commit whose committed .gitattributes apply.
    * @param {boolean} [options.allowUnrelatedHistories=false]
    * @param {number} [options.maxStderrBytes]
-   * @param {number} [options.timeout]
+   * @param {number} [options.timeout] - Deadline of each mergeMany() call's git process.
    * @returns {Promise<GitMergeTreeSession>}
    */
   async openMergeTreeSession({
@@ -427,39 +427,28 @@ export default class GitPlumbing {
       });
     }
 
+    const args = [
+      `--attr-source=${source}`,
+      'merge-tree',
+      '--write-tree',
+      '--stdin',
+      '-z',
+      '--name-only',
+      '--no-messages',
+      ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
+    ];
+    this.sanitizer.sanitize(args);
     const directory = await IsolatedGitDirectory.create();
-    let session;
-    try {
-      session = await this._openSession({
-        args: [
-          `--attr-source=${source}`,
-          'merge-tree',
-          '--write-tree',
-          '--stdin',
-          '-z',
-          '--name-only',
-          '--no-messages',
-          ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
-        ],
-        maxStderrBytes,
-        timeout,
-        isolation: { gitDir: directory.path, objectDirectory },
-      });
-    } catch (error) {
-      await directory.dispose();
-      throw error;
-    }
-    const merges = new GitMergeTreeSession(session, { release: () => directory.dispose() });
-    // One trivial merge through the same process proves, before any caller
-    // merge, that this git has --stdin and --attr-source, that the isolated
-    // directory works, and that attributesFrom is a commit.
-    try {
-      await merges.merge({ ours: source, theirs: source });
-    } catch (error) {
-      await merges.terminate().catch(() => {});
-      throw error;
-    }
-    return merges;
+    return new GitMergeTreeSession({
+      open: async () =>
+        await this._openSession({
+          args,
+          maxStderrBytes,
+          timeout,
+          isolation: { gitDir: directory.path, objectDirectory },
+        }),
+      release: async () => await directory.dispose(),
+    });
   }
 
   /**

@@ -140,7 +140,8 @@ separate symbolic-ref safety check they require.
 ### Batched Merge Answers
 
 `openMergeTreeSession()` answers many "do these two commits merge cleanly?"
-questions through one `git merge-tree --write-tree --stdin` process, and the
+questions in batches: each `mergeMany()` call runs one
+`git merge-tree --write-tree --stdin` process for its whole batch, and the
 answer depends on the repository, not on whoever runs it:
 
 ```javascript
@@ -173,9 +174,11 @@ A conflicted merge lists its paths, which may be none: a directory-rename split
 is `conflicted` with empty `paths`. `paths` are UTF-8 text and `pathBytes` the
 exact bytes. git cannot answer unrelated histories (unless the session is opened
 with `allowUnrelatedHistories: true`) or a missing commit; it stops, and the
-call fails with `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`, ending the
-session. A session opened with a `timeout` fails with `SESSION_TIMED_OUT` once
-its deadline has stopped git. `mergeMany()` takes up to 4,096 pairs and retains
+call fails with `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`; the next
+call starts a new process. `timeout` is the deadline of each call's process,
+which then fails with `SESSION_TIMED_OUT`. A process is not kept open between
+calls because git before 2.49 holds its `--stdin` answers until its input
+closes. `mergeMany()` takes up to 4,096 pairs and retains
 at most `maxBytes` of answers (10 MiB by default). It needs a git with
 `merge-tree --stdin` (git 2.40 and later) and the global `--attr-source` option
 (git 2.39 has neither), a SHA-1 repository, and a session

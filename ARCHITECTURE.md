@@ -47,7 +47,7 @@ In version 2.0.0, we eliminated the "buffered" execution path in the infrastruct
 - **Persistent Reads**: `GitCatFileSession` reuses `git cat-file --batch-command`, caps batches at 1,000 objects, and applies one cumulative content budget per call.
 - **Incremental Trees**: `GitMktreeSession` writes iterable entries incrementally to `git mktree --batch -z` instead of assembling a duplicate tree buffer.
 - **Bulk Imports**: `GitFastImportSession` keeps one `git fast-import` process alive across caller-bounded blob writes and explicit checkpoints.
-- **Merge Answers**: `GitMergeTreeSession` keeps one `git merge-tree --write-tree --stdin` process for many merges, reading answers while it writes requests, and runs isolated from user configuration through a plumbing-owned git directory (`IsolatedGitDirectory`).
+- **Merge Answers**: `GitMergeTreeSession` answers each batch with one `git merge-tree --write-tree --stdin` process, reading answers while it writes requests, and runs isolated from user configuration through a plumbing-owned git directory (`IsolatedGitDirectory`).
 
 ## Session Ownership Boundary
 

@@ -10,8 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Batched, isolated merge answers**: `openMergeTreeSession({ attributesFrom })`
-  keeps one `git merge-tree --write-tree --stdin -z --name-only` process for
-  many merges and returns typed `GitMergeResult` values (`clean` with a tree,
+  answers each `mergeMany()` batch with one
+  `git merge-tree --write-tree --stdin -z --name-only` process and returns
+  typed `GitMergeResult` values (`clean` with a tree,
   `conflicted` with a tree and its paths, possibly none). Plumbing runs it with
   no user configuration: no global or system configuration or attributes,
   `core.attributesFile=/dev/null`, and a plumbing-owned git directory in place

@@ -86,26 +86,6 @@ async function readBlobAt(git, treeSha, name) {
   return await git.execute({ args: ['cat-file', 'blob', oid] });
 }
 
-/** Process ids whose command line contains every marker. Linux (the Docker test images). */
-function processesWith(...markers) {
-  const pids = [];
-  for (const entry of fs.readdirSync('/proc')) {
-    if (!/^\d+$/.test(entry)) {
-      continue;
-    }
-    let cmdline;
-    try {
-      cmdline = fs.readFileSync(`/proc/${entry}/cmdline`, 'utf8');
-    } catch {
-      continue;
-    }
-    if (markers.every((marker) => cmdline.includes(marker))) {
-      pids.push(Number(entry));
-    }
-  }
-  return pids;
-}
-
 /** An exited process that nobody reaped is a zombie (`Z`): it has exited. */
 function hasExited(pid) {
   try {
@@ -184,7 +164,18 @@ describe('merge-tree session', () => {
     await expect(merges.merge({ ours, theirs: unrelated })).rejects.toMatchObject({
       details: { code: 'MERGE_UNRELATED_HISTORIES', index: 0 },
     });
-    await merges.terminate();
+    await merges.close();
+  });
+
+  it('answers the next call after a call git could not answer', async () => {
+    const { base, ours, theirs } = await linePairs(git);
+    const unrelated = await commit(git, { 'f.txt': 'unrelated\n' });
+    const merges = await git.openMergeTreeSession({ attributesFrom: base });
+    await expect(merges.merge({ ours, theirs: unrelated })).rejects.toBeDefined();
+    const result = await merges.merge({ ours, theirs });
+    await merges.close();
+
+    expect(result.kind).toBe('clean');
   });
 
   it('merges unrelated histories when the session allows them', async () => {
@@ -208,7 +199,7 @@ describe('merge-tree session', () => {
     await expect(merges.merge({ ours, theirs: missing })).rejects.toMatchObject({
       details: { code: 'MERGE_TREE_FAILED' },
     });
-    await merges.terminate();
+    await merges.close();
   });
 
   it('rejects a pair that is not two commit ids before writing to git', async () => {
@@ -238,7 +229,7 @@ describe('merge-tree session', () => {
     expect(results.filter(({ kind }) => kind === 'conflicted')).toHaveLength(1000);
   });
 
-  it('answers N merges with one git process', async () => {
+  it('answers N merges in one call with one git process', async () => {
     const { base, ours, theirs, other } = await linePairs(git);
     const ports = ShellRunnerFactory.createPorts();
     const spawned = { sessions: [], commands: [] };
@@ -257,13 +248,15 @@ describe('merge-tree session', () => {
       ),
     });
     const merges = await counted.openMergeTreeSession({ attributesFrom: base });
-    await merges.mergeMany([
+    const results = await merges.mergeMany([
       { ours, theirs },
       { ours, theirs: other },
       { ours: theirs, theirs: other },
+      { ours: other, theirs },
     ]);
-    await merges.merge({ ours, theirs });
     await merges.close();
+
+    expect(results).toHaveLength(4);
 
     const mergeProcesses = [...spawned.sessions, ...spawned.commands].filter((args) =>
       args.includes('merge-tree')
@@ -272,17 +265,37 @@ describe('merge-tree session', () => {
     expect(spawned.sessions).toHaveLength(1);
   });
 
-  it('stops git at the session deadline', async () => {
-    const base = await commit(git, { 'deadline.txt': 'a merge session that is never asked\n' });
-    const merges = await git.openMergeTreeSession({ attributesFrom: base, timeout: DEADLINE_MS });
-    const [pid] = processesWith('merge-tree', `--attr-source=${base}`);
-
-    expect(pid).toBeGreaterThan(0);
-    await untilExited(pid);
-    await expect(merges.merge({ ours: base, theirs: base })).rejects.toMatchObject({
-      details: { code: 'SESSION_TIMED_OUT' },
+  it('stops git at the deadline of a call it never answers', async () => {
+    // A stand-in git that never answers: a broken deadline hangs this test.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-silent-git-'));
+    const pidFile = path.join(scratch, 'pid');
+    const silentGit = path.join(scratch, 'git');
+    fs.writeFileSync(silentGit, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 100000\n`, { mode: 0o755 });
+    const { base, ours, theirs } = await linePairs(git);
+    const ports = ShellRunnerFactory.createPorts();
+    const withSilentGit = new GitPlumbing({
+      cwd: repoPath,
+      runner: ports.runner,
+      sessionRunner: Object.assign(
+        async (options) => await ports.sessionRunner({ ...options, command: silentGit }),
+        { capabilities: ports.sessionRunner.capabilities }
+      ),
     });
-    expect(hasExited(pid)).toBe(true);
+    const merges = await withSilentGit.openMergeTreeSession({
+      attributesFrom: base,
+      timeout: DEADLINE_MS,
+    });
+    try {
+      await expect(merges.merge({ ours, theirs })).rejects.toMatchObject({
+        details: { code: 'SESSION_TIMED_OUT' },
+      });
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      await untilExited(pid);
+      expect(hasExited(pid)).toBe(true);
+    } finally {
+      await merges.close();
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });
 
@@ -417,9 +430,12 @@ describe('merge-tree session capability', () => {
       ),
     });
 
-    await expect(withOldGit.openMergeTreeSession({ attributesFrom: base })).rejects.toBeInstanceOf(
+    const merges = await withOldGit.openMergeTreeSession({ attributesFrom: base });
+
+    await expect(merges.merge({ ours: base, theirs: base })).rejects.toBeInstanceOf(
       UnsupportedCapabilityError
     );
+    await merges.close();
   });
 
   it('refuses a session runner that cannot isolate its session', async () => {
