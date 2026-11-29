@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import GitPlumbing, { GitMergeResult, GitSha, ShellRunnerFactory } from '../index.js';
@@ -467,5 +468,290 @@ describe('merge-tree session capability', () => {
     await expect(git.openMergeTreeSession({ attributesFrom: 'HEAD' })).rejects.toBeInstanceOf(
       InvalidArgumentError
     );
+  });
+});
+
+/** A stand-in executable in `dir`, written from a shell script body. */
+function standIn(dir, name, body) {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
+/**
+ * GitPlumbing on `repoPath` whose one-shot commands and session processes may
+ * each run a stand-in instead of git, and which records each session it opens.
+ */
+function plumbingWith(repoPath, { command, sessionCommand } = {}) {
+  const ports = ShellRunnerFactory.createPorts();
+  const sessions = [];
+  const plumbing = new GitPlumbing({
+    cwd: repoPath,
+    runner: async (options) => await ports.runner(command ? { ...options, command } : options),
+    sessionRunner: Object.assign(
+      async (options) => {
+        sessions.push(options.args);
+        return await ports.sessionRunner(sessionCommand ? { ...options, command: sessionCommand } : options);
+      },
+      { capabilities: ports.sessionRunner.capabilities }
+    ),
+  });
+  return { plumbing, sessions };
+}
+
+// Oracle: git-stunts/plumbing#32 review. The private GIT_DIR has no `shallow`
+// file and no remotes, so in a shallow or partial clone git would read the
+// repository's objects without the boundaries and promisors that make them
+// complete. Such a repository is refused at open, as an unsupported capability.
+describe('merge-tree session repository refusals', () => {
+  let git;
+  let repoPath;
+
+  beforeEach(async () => {
+    ({ git, repoPath } = await freshRepository());
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true });
+  });
+
+  it('refuses a shallow clone at open', async () => {
+    const { base } = await linePairs(git);
+    // A shallow clone records its boundary commits in `shallow`.
+    fs.writeFileSync(path.join(repoPath, 'shallow'), `${base}\n`);
+
+    await expect(git.openMergeTreeSession({ attributesFrom: base })).rejects.toBeInstanceOf(
+      UnsupportedCapabilityError
+    );
+  });
+
+  it('refuses a partial clone with a promisor remote at open', async () => {
+    const { base } = await linePairs(git);
+    await git.execute({ args: ['config', 'remote.origin.url', 'https://example.invalid/repo.git'] });
+    await git.execute({ args: ['config', 'remote.origin.promisor', 'true'] });
+
+    await expect(git.openMergeTreeSession({ attributesFrom: base })).rejects.toBeInstanceOf(
+      UnsupportedCapabilityError
+    );
+  });
+
+  it('refuses a partial clone recorded in extensions.partialClone at open', async () => {
+    const { base } = await linePairs(git);
+    await git.execute({ args: ['config', 'core.repositoryformatversion', '1'] });
+    await git.execute({ args: ['config', 'extensions.partialClone', 'origin'] });
+
+    await expect(git.openMergeTreeSession({ attributesFrom: base })).rejects.toBeInstanceOf(
+      UnsupportedCapabilityError
+    );
+  });
+});
+
+// Oracle: git-stunts/plumbing#32 review and git commit e95bafc52f (first in
+// git 2.43.0). git 2.41 and 2.42 accept --attr-source with merge-tree but
+// segfault on it, so the session needs git 2.43 or later, read from
+// `git --version`.
+describe('merge-tree session git version', () => {
+  let git;
+  let repoPath;
+  let scratch;
+
+  beforeEach(async () => {
+    ({ git, repoPath } = await freshRepository());
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-version-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+
+  /** A git that reports `version` and otherwise is the real git. */
+  function gitReporting(version) {
+    return standIn(
+      scratch,
+      'git',
+      `if [ "$1" = "--version" ]; then echo "git version ${version}"; exit 0; fi\nexec git "$@"`
+    );
+  }
+
+  it('refuses git 2.42, whose merge-tree segfaults on --attr-source', async () => {
+    const { base } = await linePairs(git);
+    const { plumbing } = plumbingWith(repoPath, { command: gitReporting('2.42.4') });
+
+    await expect(plumbing.openMergeTreeSession({ attributesFrom: base })).rejects.toBeInstanceOf(
+      UnsupportedCapabilityError
+    );
+  });
+
+  it('accepts git 2.43.0', async () => {
+    const { base, ours, theirs } = await linePairs(git);
+    const { plumbing } = plumbingWith(repoPath, { command: gitReporting('2.43.0') });
+
+    const merges = await plumbing.openMergeTreeSession({ attributesFrom: base });
+    const result = await merges.merge({ ours, theirs });
+    await merges.close();
+
+    expect(result.kind).toBe('clean');
+  });
+});
+
+// Oracle: git-stunts/plumbing#32 review. terminate() abandons the session: the
+// running call and every queued call reject with the typed termination error,
+// and no queued call starts another git process.
+describe('merge-tree session termination', () => {
+  let git;
+  let repoPath;
+  let scratch;
+
+  beforeEach(async () => {
+    ({ git, repoPath } = await freshRepository());
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-terminate-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it('rejects the running call and a queued call with the termination error, starting no second git', async () => {
+    const pidFile = path.join(scratch, 'pid');
+    const silentGit = standIn(scratch, 'git', `echo $$ > '${pidFile}'\nexec sleep 100000`);
+    const { base, ours, theirs } = await linePairs(git);
+    const { plumbing, sessions } = plumbingWith(repoPath, { sessionCommand: silentGit });
+    const merges = await plumbing.openMergeTreeSession({ attributesFrom: base });
+    const running = merges.merge({ ours, theirs }).then(
+      () => null,
+      (error) => error
+    );
+    const queued = merges.merge({ ours, theirs }).then(
+      () => null,
+      (error) => error
+    );
+    while (!fs.existsSync(pidFile)) {
+      // Waits on the condition, never a duration: git never starting hangs the test.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    await merges.terminate();
+
+    expect((await running)?.details?.code).toBe('SESSION_TERMINATED');
+    expect((await queued)?.details?.code).toBe('SESSION_TERMINATED');
+    expect(sessions).toHaveLength(1);
+  });
+});
+
+// Oracle: git-stunts/plumbing#32 review. A failure plumbing raised itself (an
+// answer budget, a malformed answer) stays that failure even when git wrote a
+// warning to stderr; only git's own failure is MERGE_TREE_FAILED.
+describe('merge-tree session failure reasons', () => {
+  let git;
+  let repoPath;
+  let scratch;
+
+  beforeEach(async () => {
+    ({ git, repoPath } = await freshRepository());
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-failure-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it('reports an answer budget exceeded as OUTPUT_LIMIT_EXCEEDED though git warned', async () => {
+    const warningGit = standIn(scratch, 'git', 'echo "warning: something harmless" >&2\nexec git "$@"');
+    const { base, ours, theirs, other } = await linePairs(git);
+    const { plumbing } = plumbingWith(repoPath, { sessionCommand: warningGit });
+    const merges = await plumbing.openMergeTreeSession({ attributesFrom: base });
+
+    const outcome = merges.mergeMany(
+      [
+        { ours, theirs },
+        { ours, theirs: other },
+      ],
+      { maxBytes: 50 }
+    );
+
+    await expect(outcome).rejects.toMatchObject({ details: { code: 'OUTPUT_LIMIT_EXCEEDED' } });
+    await merges.close();
+  });
+
+  it('reports a malformed answer as a protocol failure though git warned', async () => {
+    const garbledGit = standIn(
+      scratch,
+      'git',
+      "echo 'warning: something harmless' >&2\ncat >/dev/null\nprintf 'x\\000tree\\000\\000'"
+    );
+    const { base, ours, theirs } = await linePairs(git);
+    const { plumbing } = plumbingWith(repoPath, { sessionCommand: garbledGit });
+    const merges = await plumbing.openMergeTreeSession({ attributesFrom: base });
+
+    await expect(merges.merge({ ours, theirs })).rejects.toMatchObject({
+      details: { code: 'GIT_PROTOCOL_ERROR' },
+    });
+    await merges.close();
+  });
+
+  it('reports git dying of a signal as MERGE_TREE_FAILED', async () => {
+    const crashingGit = standIn(scratch, 'git', 'cat >/dev/null\nkill -SEGV $$');
+    const { base, ours, theirs } = await linePairs(git);
+    const { plumbing } = plumbingWith(repoPath, { sessionCommand: crashingGit });
+    const merges = await plumbing.openMergeTreeSession({ attributesFrom: base });
+
+    await expect(merges.merge({ ours, theirs })).rejects.toMatchObject({
+      details: { code: 'MERGE_TREE_FAILED' },
+    });
+    await merges.close();
+  });
+});
+
+/** The current runtime, running one script. */
+function runtimeCommand(script, args) {
+  if (typeof Deno !== 'undefined') {
+    return [Deno.execPath(), ['run', '--allow-all', script, ...args]];
+  }
+  return [process.execPath, [script, ...args]];
+}
+
+// Oracle: git-stunts/plumbing#32 review. The private GIT_DIR is plumbing's to
+// remove; a process that exits with a session still open must not leave it in
+// the temporary directory.
+describe('merge-tree session private directory', () => {
+  let git;
+  let repoPath;
+  let tmp;
+
+  beforeEach(async () => {
+    ({ git, repoPath } = await freshRepository());
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-tmpdir-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('removes the private git directory when the process exits with the session open', async () => {
+    const { base } = await linePairs(git);
+    const script = new URL('./support/merge-tree-parent.js', import.meta.url).pathname;
+    const [command, args] = runtimeCommand(script, [repoPath, `${base}`]);
+
+    const report = await new Promise((resolve, reject) => {
+      const parent = spawn(command, args, {
+        env: { ...process.env, TMPDIR: tmp },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      });
+      let stdout = '';
+      parent.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      parent.once('error', reject);
+      parent.once('exit', (code) => resolve({ code, stdout }));
+    });
+    const left = fs.readdirSync(tmp).filter((name) => name.startsWith('git-plumbing-isolated-'));
+
+    expect(report.code).toBe(0);
+    expect(JSON.parse(report.stdout).whileOpen).toHaveLength(1);
+    expect(left).toEqual([]);
   });
 });
