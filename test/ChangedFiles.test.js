@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import GitPlumbing, { GitChangedFile, GitSha, ShellRunnerFactory } from '../index.js';
 import GitObjectMissingError from '../src/domain/errors/GitObjectMissingError.js';
 import InvalidArgumentError from '../src/domain/errors/InvalidArgumentError.js';
@@ -39,51 +39,25 @@ const lines = (count, edit = {}) =>
   Array.from({ length: count }, (_, i) => `${edit[i + 1] ?? `line ${i + 1}`}\n`).join('');
 
 let home;
-let savedEnvironment;
-
-beforeAll(() => {
-  home = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-home-'));
-  savedEnvironment = Object.fromEntries(
-    ['HOME', 'XDG_CONFIG_HOME', ...Object.keys(PINNED)].map((key) => [key, process.env[key]])
-  );
-  Object.assign(process.env, PINNED, { HOME: home });
-  delete process.env.XDG_CONFIG_HOME;
-});
-
-afterAll(() => {
-  for (const [key, value] of Object.entries(savedEnvironment)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-  fs.rmSync(home, { recursive: true, force: true });
-});
 
 /** The environment of every oracle and witness git: the pins, and nothing of the host's. */
 function cleanEnvironment(extra = {}) {
   return { PATH: process.env.PATH, HOME: home, ...PINNED, ...IDENTITY, ...extra };
 }
 
-/** Runs real git outside plumbing; returns stdout bytes and stderr text. */
+/** Runs real git outside plumbing; returns its exit code, stdout bytes and stderr text. */
 function gitOutside(cwd, args, { env = {}, input } = {}) {
-  try {
-    const stdout = execFileSync('git', args, {
-      cwd,
-      env: cleanEnvironment(env),
-      input,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    return { code: 0, stdout: new Uint8Array(stdout), stderr: '' };
-  } catch (error) {
-    return {
-      code: error.status,
-      stdout: new Uint8Array(error.stdout ?? []),
-      stderr: String(error.stderr ?? ''),
-    };
-  }
+  const result = spawnSync('git', args, {
+    cwd,
+    env: cleanEnvironment(env),
+    input,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return {
+    code: result.status,
+    stdout: new Uint8Array(result.stdout ?? []),
+    stderr: String(result.stderr ?? ''),
+  };
 }
 
 /** Splits -z output into NUL-terminated byte fields. */
@@ -299,392 +273,418 @@ function plumbingRunning(repoPath, command) {
   });
 }
 
-describe('changedFiles', () => {
-  let repoPath;
-  let git;
+// One enclosing suite, so the environment hooks below are suite hooks: Deno's
+// BDD runner refuses a global hook once a test is registered.
+describe('changed files with no host configuration', () => {
+  let savedEnvironment;
 
-  beforeEach(async () => {
-    ({ git, repoPath } = await freshRepository());
-  });
-
-  afterEach(() => {
-    fs.rmSync(repoPath, { recursive: true, force: true });
-  });
-
-  it('names exactly the paths git diff-tree names', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base, head });
-    const oracle = rawOracle(repoPath, base, head);
-
-    expect(files.map((file) => hex(file.pathBytes)).sort()).toEqual(oracle.map(({ path: p }) => p).sort());
-    expect(oracle).toHaveLength(11);
-  });
-
-  it('returns each file as a validated, frozen GitChangedFile value', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base, head });
-
-    expect(files).toHaveLength(11);
-    expect(files.every((file) => file instanceof GitChangedFile && Object.isFrozen(file))).toBe(true);
-  });
-
-  it('reports each status, mode and object id as git diff-tree --raw does', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base, head });
-
-    expect(byHexPath(files.map(rawProjection))).toEqual(byHexPath(rawOracle(repoPath, base, head)));
-  });
-
-  it('counts every file as git diff-tree --numstat counts it', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base, head });
-
-    expect(byHexPath(files.map(countProjection))).toEqual(byHexPath(numstatOracle(repoPath, base, head)));
-  });
-
-  it('tells a gitlink bump, a symlink change, a mode change and a type change apart', async () => {
-    const { base, head } = await richPair(git);
-    const files = byPath(await git.changedFiles({ base, head }));
-
-    // Oracle: the fixture's modes (git's tree modes, gitformat-index(5)).
-    expect(files.vendor).toMatchObject({ status: 'M', previousMode: '160000', mode: '160000' });
-    expect(files.link).toMatchObject({ status: 'M', previousMode: '120000', mode: '120000' });
-    expect(files['run.sh']).toMatchObject({ status: 'M', previousMode: '100644', mode: '100755' });
-    expect(`${files['run.sh'].oid}`).toBe(`${files['run.sh'].previousOid}`);
-    expect(files.kind).toMatchObject({ status: 'T', previousMode: '100644', mode: '120000' });
-  });
-
-  it('reports each rename as one entry with its previous path and similarity', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base, head });
-    const renames = rawOracle(repoPath, base, head).filter(({ status }) => status === 'R');
-
-    expect(renames).toHaveLength(2);
-    expect(byHexPath(files.filter((file) => file.status === 'R').map(rawProjection))).toEqual(byHexPath(renames));
-    expect(files.map((file) => file.path)).not.toContain('moved.txt');
-  });
-
-  it('reports a removal and an addition for a rename when renames are off', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base, head, renames: false });
-
-    expect(files.filter((file) => file.previousPath !== undefined)).toEqual([]);
-    expect(byHexPath(files.map(countProjection))).toEqual(
-      byHexPath(numstatOracle(repoPath, base, head, { flags: ['--no-renames'] }))
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-home-'));
+    savedEnvironment = Object.fromEntries(
+      ['HOME', 'XDG_CONFIG_HOME', ...Object.keys(PINNED)].map((key) => [key, process.env[key]])
     );
+    Object.assign(process.env, PINNED, { HOME: home });
+    delete process.env.XDG_CONFIG_HOME;
   });
 
-  it('decodes paths with spaces, tabs, newlines and non-UTF-8 bytes', async () => {
-    const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74]); // "café.txt" in Latin-1
-    const base = await writeCommit(git, [['old\tname.txt', lines(40)]]);
-    const head = await writeCommit(git, [
-      ['with space.txt', 'a\n'],
-      ['with\nnewline.txt', 'b\n'],
-      [latin1, 'c\n'],
-      ['new\nname.txt', lines(40)],
-    ]);
-    const files = await git.changedFiles({ base, head });
-
-    expect(byHexPath(files.map(rawProjection))).toEqual(byHexPath(rawOracle(repoPath, base, head)));
-    expect(byPath(files)['new\nname.txt']).toMatchObject({ previousPath: 'old\tname.txt' });
-  });
-
-  it('returns path bytes that a caller cannot change', async () => {
-    const { base, head } = await richPair(git);
-    const renamed = (await git.changedFiles({ base, head })).find((file) => file.status === 'R');
-    const pathBefore = hex(renamed.pathBytes);
-    const previousBefore = hex(renamed.previousPathBytes);
-
-    renamed.pathBytes[0] = 0x5a;
-    renamed.previousPathBytes[0] = 0x5a;
-
-    expect(hex(renamed.pathBytes)).toBe(pathBefore);
-    expect(hex(renamed.previousPathBytes)).toBe(previousBefore);
-  });
-
-  it('returns no entries for an empty diff', async () => {
-    const commit = await writeCommit(git, [['same.txt', 'same\n']]);
-
-    await expect(git.changedFiles({ base: commit, head: commit })).resolves.toEqual([]);
-  });
-
-  it('accepts commit ids as strings', async () => {
-    const { base, head } = await richPair(git);
-    const files = await git.changedFiles({ base: base.toString(), head: head.toString() });
-
-    expect(files).toHaveLength(11);
-  });
-
-  it('rejects an argument that is not a commit id before running git', async () => {
-    let invoked = false;
-    const plumbing = new GitPlumbing({
-      cwd: repoPath,
-      runner: async () => {
-        invoked = true;
-        throw new Error('must not run');
-      },
-    });
-
-    await expect(plumbing.changedFiles({ base: 'HEAD', head: 'a'.repeat(40) })).rejects.toBeInstanceOf(
-      InvalidArgumentError
-    );
-    await expect(
-      plumbing.changedFiles({ base: 'a'.repeat(40), head: 'b'.repeat(40), renames: 'yes' })
-    ).rejects.toBeInstanceOf(InvalidArgumentError);
-    await expect(
-      plumbing.changedFiles({ base: 'a'.repeat(40), head: 'b'.repeat(40), attributesFrom: 'HEAD' })
-    ).rejects.toBeInstanceOf(InvalidArgumentError);
-    expect(invoked).toBe(false);
-  });
-
-  it('refuses output beyond its byte limit', async () => {
-    const { base, head } = await richPair(git);
-
-    await expect(git.changedFiles({ base, head, maxBytes: 16 })).rejects.toMatchObject({
-      name: 'GitPlumbingError',
-      details: { code: 'OUTPUT_LIMIT_EXCEEDED', maxBytes: 16 },
-    });
-  });
-
-  it('reports a missing commit as a missing object', async () => {
-    const { head } = await richPair(git);
-    const missing = GitSha.from('0123456789abcdef0123456789abcdef01234567');
-
-    const error = await git.changedFiles({ base: missing, head }).then(
-      () => null,
-      (failure) => failure
-    );
-
-    expect(error).toBeInstanceOf(GitObjectMissingError);
-    expect(error.details.code).toBe('GIT_OBJECT_MISSING');
-  });
-
-  it('reports a missing attributesFrom commit as a missing object', async () => {
-    const { base, head } = await richPair(git);
-    const missing = GitSha.from('0123456789abcdef0123456789abcdef01234567');
-
-    // Witness: git itself ignores an --attr-source that names no object.
-    expect(gitOutside(repoPath, [`--attr-source=${missing}`, 'diff-tree', '-r', `${base}`, `${head}`]).code).toBe(0);
-    await expect(git.changedFiles({ base, head, attributesFrom: missing })).rejects.toMatchObject({
-      details: { code: 'GIT_OBJECT_MISSING' },
-    });
-  });
-
-  it('reports another git failure with its own code, not as a missing object', async () => {
-    const { head } = await richPair(git);
-    const blob = GitSha.from(await writeBlob(git, 'not a tree\n'));
-
-    const error = await git.changedFiles({ base: blob, head }).then(
-      () => null,
-      (failure) => failure
-    );
-
-    expect(error?.details?.code).toBe('GIT_DIFF_TREE_FAILED');
-    expect(error).not.toBeInstanceOf(GitObjectMissingError);
-  });
-});
-
-describe('changedFiles renames', () => {
-  let repoPath;
-  let git;
-
-  beforeEach(async () => {
-    ({ git, repoPath } = await freshRepository());
-  });
-
-  afterEach(() => {
-    fs.rmSync(repoPath, { recursive: true, force: true });
-  });
-
-  it('detects every rename whatever diff.renameLimit says', async () => {
-    // Inexact renames: git finds exact ones before any limit applies.
-    const files = (prefix, edit) =>
-      Array.from({ length: 4 }, (_, i) => [`${prefix}${i}.txt`, lines(40, { 1: `file ${i}`, ...edit })]);
-    const base = await writeCommit(git, files('old', {}));
-    const head = await writeCommit(git, files('new', { 20: 'changed' }));
-    await git.execute({ args: ['config', 'diff.renameLimit', '1'] });
-
-    // Witness: with the limit, plain git skips rename detection and says so.
-    const plain = gitOutside(repoPath, ['diff-tree', '-r', '-M', '--name-status', `${base}`, `${head}`]);
-    expect(plain.stderr).toMatch(/rename detection was skipped/u);
-    const result = await git.changedFiles({ base, head });
-
-    expect(result.filter((file) => file.status === 'R')).toHaveLength(4);
-    expect(byHexPath(result.map(countProjection))).toEqual(byHexPath(numstatOracle(repoPath, base, head)));
-  });
-
-  it('fails with a typed error when git says rename detection was skipped', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-warn-'));
-    const warningGit = path.join(scratch, 'git');
-    fs.writeFileSync(
-      warningGit,
-      '#!/bin/sh\necho "warning: exhaustive rename detection was skipped due to too many files." >&2\nexec git "$@"\n',
-      { mode: 0o755 }
-    );
-    const { base, head } = await richPair(git);
-    try {
-      await expect(plumbingRunning(repoPath, warningGit).changedFiles({ base, head })).rejects.toMatchObject({
-        details: { code: 'RENAME_DETECTION_SKIPPED' },
-      });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
+  afterAll(() => {
+    for (const [key, value] of Object.entries(savedEnvironment)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
     }
+    fs.rmSync(home, { recursive: true, force: true });
   });
 
-  it('does not drop any other warning git writes', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-warn-'));
-    const warningGit = path.join(scratch, 'git');
-    fs.writeFileSync(warningGit, '#!/bin/sh\necho "warning: something unexpected" >&2\nexec git "$@"\n', {
-      mode: 0o755,
+  describe('changedFiles', () => {
+    let repoPath;
+    let git;
+
+    beforeEach(async () => {
+      ({ git, repoPath } = await freshRepository());
     });
-    const { base, head } = await richPair(git);
-    try {
-      await expect(plumbingRunning(repoPath, warningGit).changedFiles({ base, head })).rejects.toMatchObject({
-        details: { code: 'GIT_STDERR_WARNING', stderr: 'warning: something unexpected\n' },
+
+    afterEach(() => {
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    });
+
+    it('names exactly the paths git diff-tree names', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base, head });
+      const oracle = rawOracle(repoPath, base, head);
+
+      expect(files.map((file) => hex(file.pathBytes)).sort()).toEqual(oracle.map(({ path: p }) => p).sort());
+      expect(oracle).toHaveLength(11);
+    });
+
+    it('returns each file as a validated, frozen GitChangedFile value', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base, head });
+
+      expect(files).toHaveLength(11);
+      expect(files.every((file) => file instanceof GitChangedFile && Object.isFrozen(file))).toBe(true);
+    });
+
+    it('reports each status, mode and object id as git diff-tree --raw does', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base, head });
+
+      expect(byHexPath(files.map(rawProjection))).toEqual(byHexPath(rawOracle(repoPath, base, head)));
+    });
+
+    it('counts every file as git diff-tree --numstat counts it', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base, head });
+
+      expect(byHexPath(files.map(countProjection))).toEqual(byHexPath(numstatOracle(repoPath, base, head)));
+    });
+
+    it('tells a gitlink bump, a symlink change, a mode change and a type change apart', async () => {
+      const { base, head } = await richPair(git);
+      const files = byPath(await git.changedFiles({ base, head }));
+
+      // Oracle: the fixture's modes (git's tree modes, gitformat-index(5)).
+      expect(files.vendor).toMatchObject({ status: 'M', previousMode: '160000', mode: '160000' });
+      expect(files.link).toMatchObject({ status: 'M', previousMode: '120000', mode: '120000' });
+      expect(files['run.sh']).toMatchObject({ status: 'M', previousMode: '100644', mode: '100755' });
+      expect(`${files['run.sh'].oid}`).toBe(`${files['run.sh'].previousOid}`);
+      expect(files.kind).toMatchObject({ status: 'T', previousMode: '100644', mode: '120000' });
+    });
+
+    it('reports each rename as one entry with its previous path and similarity', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base, head });
+      const renames = rawOracle(repoPath, base, head).filter(({ status }) => status === 'R');
+
+      expect(renames).toHaveLength(2);
+      expect(byHexPath(files.filter((file) => file.status === 'R').map(rawProjection))).toEqual(byHexPath(renames));
+      expect(files.map((file) => file.path)).not.toContain('moved.txt');
+    });
+
+    it('reports a removal and an addition for a rename when renames are off', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base, head, renames: false });
+
+      expect(files.filter((file) => file.previousPath !== undefined)).toEqual([]);
+      expect(byHexPath(files.map(countProjection))).toEqual(
+        byHexPath(numstatOracle(repoPath, base, head, { flags: ['--no-renames'] }))
+      );
+    });
+
+    it('decodes paths with spaces, tabs, newlines and non-UTF-8 bytes', async () => {
+      const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74]); // "café.txt" in Latin-1
+      const base = await writeCommit(git, [['old\tname.txt', lines(40)]]);
+      const head = await writeCommit(git, [
+        ['with space.txt', 'a\n'],
+        ['with\nnewline.txt', 'b\n'],
+        [latin1, 'c\n'],
+        ['new\nname.txt', lines(40)],
+      ]);
+      const files = await git.changedFiles({ base, head });
+
+      expect(byHexPath(files.map(rawProjection))).toEqual(byHexPath(rawOracle(repoPath, base, head)));
+      expect(byPath(files)['new\nname.txt']).toMatchObject({ previousPath: 'old\tname.txt' });
+    });
+
+    it('returns path bytes that a caller cannot change', async () => {
+      const { base, head } = await richPair(git);
+      const renamed = (await git.changedFiles({ base, head })).find((file) => file.status === 'R');
+      const pathBefore = hex(renamed.pathBytes);
+      const previousBefore = hex(renamed.previousPathBytes);
+
+      renamed.pathBytes[0] = 0x5a;
+      renamed.previousPathBytes[0] = 0x5a;
+
+      expect(hex(renamed.pathBytes)).toBe(pathBefore);
+      expect(hex(renamed.previousPathBytes)).toBe(previousBefore);
+    });
+
+    it('returns no entries for an empty diff', async () => {
+      const commit = await writeCommit(git, [['same.txt', 'same\n']]);
+
+      await expect(git.changedFiles({ base: commit, head: commit })).resolves.toEqual([]);
+    });
+
+    it('accepts commit ids as strings', async () => {
+      const { base, head } = await richPair(git);
+      const files = await git.changedFiles({ base: base.toString(), head: head.toString() });
+
+      expect(files).toHaveLength(11);
+    });
+
+    it('rejects an argument that is not a commit id before running git', async () => {
+      let invoked = false;
+      const plumbing = new GitPlumbing({
+        cwd: repoPath,
+        runner: async () => {
+          invoked = true;
+          throw new Error('must not run');
+        },
       });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
-  });
-});
 
-// The binary mark and the counts depend only on the two commits and the
-// attributes of `attributesFrom` (head by default), never on the clone.
-describe('changedFiles binary marking', () => {
-  let repoPath;
-  let git;
-
-  afterEach(() => {
-    fs.rmSync(repoPath, { recursive: true, force: true });
-  });
-
-  async function textPair() {
-    const base = await writeCommit(git, [['notes.txt', lines(20)]]);
-    const head = await writeCommit(git, [['notes.txt', lines(20, { 4: 'line four' })]]);
-    return { base, head };
-  }
-
-  it('ignores the repository info/attributes', async () => {
-    ({ git, repoPath } = await freshRepository());
-    const { base, head } = await textPair();
-    const oracle = numstatOracle(repoPath, base, head);
-    fs.mkdirSync(path.join(repoPath, 'info'), { recursive: true });
-    fs.writeFileSync(path.join(repoPath, 'info', 'attributes'), '*.txt binary\n');
-
-    expect(DECODER.decode(gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`]).stdout)).toMatch(/^-\t-\t/u);
-    expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
-  });
-
-  it('ignores a core.attributesFile from the global configuration', async () => {
-    ({ git, repoPath } = await freshRepository());
-    const { base, head } = await textPair();
-    const oracle = numstatOracle(repoPath, base, head);
-    const attributes = path.join(home, 'attributes');
-    const globalConfig = path.join(home, 'gitconfig');
-    fs.writeFileSync(attributes, '*.txt binary\n');
-    fs.writeFileSync(globalConfig, `[core]\n\tattributesFile = ${attributes}\n`);
-
-    const witness = gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`], {
-      env: { GIT_CONFIG_GLOBAL: globalConfig },
+      await expect(plumbing.changedFiles({ base: 'HEAD', head: 'a'.repeat(40) })).rejects.toBeInstanceOf(
+        InvalidArgumentError
+      );
+      await expect(
+        plumbing.changedFiles({ base: 'a'.repeat(40), head: 'b'.repeat(40), renames: 'yes' })
+      ).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(
+        plumbing.changedFiles({ base: 'a'.repeat(40), head: 'b'.repeat(40), attributesFrom: 'HEAD' })
+      ).rejects.toBeInstanceOf(InvalidArgumentError);
+      expect(invoked).toBe(false);
     });
-    expect(DECODER.decode(witness.stdout)).toMatch(/^-\t-\t/u);
-    process.env.GIT_CONFIG_GLOBAL = globalConfig;
-    try {
+
+    it('refuses output beyond its byte limit', async () => {
+      const { base, head } = await richPair(git);
+
+      await expect(git.changedFiles({ base, head, maxBytes: 16 })).rejects.toMatchObject({
+        name: 'GitPlumbingError',
+        details: { code: 'OUTPUT_LIMIT_EXCEEDED', maxBytes: 16 },
+      });
+    });
+
+    it('reports a missing commit as a missing object', async () => {
+      const { head } = await richPair(git);
+      const missing = GitSha.from('0123456789abcdef0123456789abcdef01234567');
+
+      const error = await git.changedFiles({ base: missing, head }).then(
+        () => null,
+        (failure) => failure
+      );
+
+      expect(error).toBeInstanceOf(GitObjectMissingError);
+      expect(error.details.code).toBe('GIT_OBJECT_MISSING');
+    });
+
+    it('reports a missing attributesFrom commit as a missing object', async () => {
+      const { base, head } = await richPair(git);
+      const missing = GitSha.from('0123456789abcdef0123456789abcdef01234567');
+
+      // Witness: git itself ignores an --attr-source that names no object.
+      expect(gitOutside(repoPath, [`--attr-source=${missing}`, 'diff-tree', '-r', `${base}`, `${head}`]).code).toBe(0);
+      await expect(git.changedFiles({ base, head, attributesFrom: missing })).rejects.toMatchObject({
+        details: { code: 'GIT_OBJECT_MISSING' },
+      });
+    });
+
+    it('reports another git failure with its own code, not as a missing object', async () => {
+      const { head } = await richPair(git);
+      const blob = GitSha.from(await writeBlob(git, 'not a tree\n'));
+
+      const error = await git.changedFiles({ base: blob, head }).then(
+        () => null,
+        (failure) => failure
+      );
+
+      expect(error?.details?.code).toBe('GIT_DIFF_TREE_FAILED');
+      expect(error).not.toBeInstanceOf(GitObjectMissingError);
+    });
+  });
+
+  describe('changedFiles renames', () => {
+    let repoPath;
+    let git;
+
+    beforeEach(async () => {
+      ({ git, repoPath } = await freshRepository());
+    });
+
+    afterEach(() => {
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    });
+
+    it('detects every rename whatever diff.renameLimit says', async () => {
+      // Inexact renames: git finds exact ones before any limit applies.
+      const files = (prefix, edit) =>
+        Array.from({ length: 4 }, (_, i) => [`${prefix}${i}.txt`, lines(40, { 1: `file ${i}`, ...edit })]);
+      const base = await writeCommit(git, files('old', {}));
+      const head = await writeCommit(git, files('new', { 20: 'changed' }));
+      await git.execute({ args: ['config', 'diff.renameLimit', '1'] });
+
+      // Witness: with the limit, plain git skips rename detection and says so.
+      const plain = gitOutside(repoPath, ['diff-tree', '-r', '-M', '--name-status', `${base}`, `${head}`]);
+      expect(plain.stderr).toMatch(/rename detection was skipped/u);
+      const result = await git.changedFiles({ base, head });
+
+      expect(result.filter((file) => file.status === 'R')).toHaveLength(4);
+      expect(byHexPath(result.map(countProjection))).toEqual(byHexPath(numstatOracle(repoPath, base, head)));
+    });
+
+    it('fails with a typed error when git says rename detection was skipped', async () => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-warn-'));
+      const warningGit = path.join(scratch, 'git');
+      fs.writeFileSync(
+        warningGit,
+        '#!/bin/sh\necho "warning: exhaustive rename detection was skipped due to too many files." >&2\nexec git "$@"\n',
+        { mode: 0o755 }
+      );
+      const { base, head } = await richPair(git);
+      try {
+        await expect(plumbingRunning(repoPath, warningGit).changedFiles({ base, head })).rejects.toMatchObject({
+          details: { code: 'RENAME_DETECTION_SKIPPED' },
+        });
+      } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it('does not drop any other warning git writes', async () => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-warn-'));
+      const warningGit = path.join(scratch, 'git');
+      fs.writeFileSync(warningGit, '#!/bin/sh\necho "warning: something unexpected" >&2\nexec git "$@"\n', {
+        mode: 0o755,
+      });
+      const { base, head } = await richPair(git);
+      try {
+        await expect(plumbingRunning(repoPath, warningGit).changedFiles({ base, head })).rejects.toMatchObject({
+          details: { code: 'GIT_STDERR_WARNING', stderr: 'warning: something unexpected\n' },
+        });
+      } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+  });
+
+  // The binary mark and the counts depend only on the two commits and the
+  // attributes of `attributesFrom` (head by default), never on the clone.
+  describe('changedFiles binary marking', () => {
+    let repoPath;
+    let git;
+
+    afterEach(() => {
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    });
+
+    async function textPair() {
+      const base = await writeCommit(git, [['notes.txt', lines(20)]]);
+      const head = await writeCommit(git, [['notes.txt', lines(20, { 4: 'line four' })]]);
+      return { base, head };
+    }
+
+    it('ignores the repository info/attributes', async () => {
+      ({ git, repoPath } = await freshRepository());
+      const { base, head } = await textPair();
+      const oracle = numstatOracle(repoPath, base, head);
+      fs.mkdirSync(path.join(repoPath, 'info'), { recursive: true });
+      fs.writeFileSync(path.join(repoPath, 'info', 'attributes'), '*.txt binary\n');
+
+      expect(DECODER.decode(gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`]).stdout)).toMatch(/^-\t-\t/u);
       expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
-    } finally {
-      process.env.GIT_CONFIG_GLOBAL = PINNED.GIT_CONFIG_GLOBAL;
-    }
+    });
+
+    it('ignores a core.attributesFile from the global configuration', async () => {
+      ({ git, repoPath } = await freshRepository());
+      const { base, head } = await textPair();
+      const oracle = numstatOracle(repoPath, base, head);
+      const attributes = path.join(home, 'attributes');
+      const globalConfig = path.join(home, 'gitconfig');
+      fs.writeFileSync(attributes, '*.txt binary\n');
+      fs.writeFileSync(globalConfig, `[core]\n\tattributesFile = ${attributes}\n`);
+
+      const witness = gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`], {
+        env: { GIT_CONFIG_GLOBAL: globalConfig },
+      });
+      expect(DECODER.decode(witness.stdout)).toMatch(/^-\t-\t/u);
+      process.env.GIT_CONFIG_GLOBAL = globalConfig;
+      try {
+        expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
+      } finally {
+        process.env.GIT_CONFIG_GLOBAL = PINNED.GIT_CONFIG_GLOBAL;
+      }
+    });
+
+    it("ignores the working tree's uncommitted .gitattributes", async () => {
+      ({ git, repoPath } = await freshRepository({ bare: false }));
+      const { base, head } = await textPair();
+      const oracle = numstatOracle(repoPath, base, head);
+      fs.writeFileSync(path.join(repoPath, '.gitattributes'), '*.txt binary\n');
+
+      expect(DECODER.decode(gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`]).stdout)).toMatch(/^-\t-\t/u);
+      expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
+    });
+
+    it('ignores the repository core.bigFileThreshold', async () => {
+      ({ git, repoPath } = await freshRepository());
+      const { base, head } = await textPair();
+      const oracle = numstatOracle(repoPath, base, head);
+      await git.execute({ args: ['config', 'core.bigFileThreshold', '50'] });
+
+      expect(DECODER.decode(gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`]).stdout)).toMatch(/^-\t-\t/u);
+      expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
+    });
+
+    it('reads attributes from head by default and from attributesFrom when given', async () => {
+      ({ git, repoPath } = await freshRepository());
+      const base = await writeCommit(git, [['data.csv', 'a\nb\n']]);
+      const head = await writeCommit(git, [
+        ['data.csv', 'a\nb\nc\n'],
+        ['.gitattributes', '*.csv binary\n'],
+      ]);
+
+      const fromHead = byPath(await git.changedFiles({ base, head }));
+      const fromBase = byPath(await git.changedFiles({ base, head, attributesFrom: base }));
+
+      expect(countProjection(fromHead['data.csv'])).toEqual(
+        numstatOracle(repoPath, base, head).find(({ path: p }) => p === hex(bytes('data.csv')))
+      );
+      expect(fromHead['data.csv'].binary).toBe(true);
+      expect(countProjection(fromBase['data.csv'])).toEqual(
+        numstatOracle(repoPath, base, head, { attributesFrom: base }).find(({ path: p }) => p === hex(bytes('data.csv')))
+      );
+      expect(fromBase['data.csv'].binary).toBe(false);
+    });
   });
 
-  it("ignores the working tree's uncommitted .gitattributes", async () => {
-    ({ git, repoPath } = await freshRepository({ bare: false }));
-    const { base, head } = await textPair();
-    const oracle = numstatOracle(repoPath, base, head);
-    fs.writeFileSync(path.join(repoPath, '.gitattributes'), '*.txt binary\n');
+  describe('changedFiles ignores porcelain diff settings', () => {
+    let repoPath;
+    let git;
 
-    expect(DECODER.decode(gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`]).stdout)).toMatch(/^-\t-\t/u);
-    expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
-  });
+    afterEach(() => {
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    });
 
-  it('ignores the repository core.bigFileThreshold', async () => {
-    ({ git, repoPath } = await freshRepository());
-    const { base, head } = await textPair();
-    const oracle = numstatOracle(repoPath, base, head);
-    await git.execute({ args: ['config', 'core.bigFileThreshold', '50'] });
+    it('detects renames when diff.renames is false', async () => {
+      ({ git, repoPath } = await freshRepository());
+      const base = await writeCommit(git, [['moved.txt', lines(50)]]);
+      const head = await writeCommit(git, [['moved again.txt', lines(50)]]);
+      await git.execute({ args: ['config', 'diff.renames', 'false'] });
 
-    expect(DECODER.decode(gitOutside(repoPath, ['diff-tree', '-r', '--numstat', `${base}`, `${head}`]).stdout)).toMatch(/^-\t-\t/u);
-    expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
-  });
+      // Witness: the setting is live for porcelain diff, which reports two files.
+      expect(DECODER.decode(gitOutside(repoPath, ['diff', '--numstat', `${base}`, `${head}`]).stdout).trim().split('\n')).toHaveLength(2);
+      expect(await git.changedFiles({ base, head })).toMatchObject([
+        { path: 'moved again.txt', previousPath: 'moved.txt', status: 'R' },
+      ]);
+    });
 
-  it('reads attributes from head by default and from attributesFrom when given', async () => {
-    ({ git, repoPath } = await freshRepository());
-    const base = await writeCommit(git, [['data.csv', 'a\nb\n']]);
-    const head = await writeCommit(git, [
-      ['data.csv', 'a\nb\nc\n'],
-      ['.gitattributes', '*.csv binary\n'],
-    ]);
+    it('counts lines with the default algorithm when diff.algorithm is patience', async () => {
+      ({ git, repoPath } = await freshRepository());
+      const base = await writeCommit(git, [['style.css', '.foo1 {\n    margin: 0;\n}\n\n.bar {\n    margin: 0;\n}\n']]);
+      const head = await writeCommit(git, [
+        ['style.css', '.bar {\n    margin: 0;\n}\n\n.foo1 {\n    margin: 0;\n    color: green;\n}\n'],
+      ]);
+      const oracle = numstatOracle(repoPath, base, head);
+      await git.execute({ args: ['config', 'diff.algorithm', 'patience'] });
 
-    const fromHead = byPath(await git.changedFiles({ base, head }));
-    const fromBase = byPath(await git.changedFiles({ base, head, attributesFrom: base }));
+      // Witness: porcelain diff with the setting counts differently.
+      const porcelain = DECODER.decode(gitOutside(repoPath, ['diff', '--numstat', `${base}`, `${head}`]).stdout).trim();
+      expect(porcelain).not.toBe(`${oracle[0].added}\t${oracle[0].removed}\tstyle.css`);
+      expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
+    });
 
-    expect(countProjection(fromHead['data.csv'])).toEqual(
-      numstatOracle(repoPath, base, head).find(({ path: p }) => p === hex(bytes('data.csv')))
-    );
-    expect(fromHead['data.csv'].binary).toBe(true);
-    expect(countProjection(fromBase['data.csv'])).toEqual(
-      numstatOracle(repoPath, base, head, { attributesFrom: base }).find(({ path: p }) => p === hex(bytes('data.csv')))
-    );
-    expect(fromBase['data.csv'].binary).toBe(false);
-  });
-});
+    it('names every path from the repository root when diff.relative is true in a subdirectory', async () => {
+      ({ repoPath } = await freshRepository({ bare: false }));
+      const subdirectory = path.join(repoPath, 'sub');
+      fs.mkdirSync(subdirectory);
+      git = await GitPlumbing.createDefault({ cwd: subdirectory });
+      const base = await writeCommit(git, [['top.txt', 'x\n']]);
+      const head = await writeCommit(git, [['top.txt', 'y\n']]);
+      const oracle = numstatOracle(repoPath, base, head);
+      await git.execute({ args: ['config', 'diff.relative', 'true'] });
 
-describe('changedFiles ignores porcelain diff settings', () => {
-  let repoPath;
-  let git;
-
-  afterEach(() => {
-    fs.rmSync(repoPath, { recursive: true, force: true });
-  });
-
-  it('detects renames when diff.renames is false', async () => {
-    ({ git, repoPath } = await freshRepository());
-    const base = await writeCommit(git, [['moved.txt', lines(50)]]);
-    const head = await writeCommit(git, [['moved again.txt', lines(50)]]);
-    await git.execute({ args: ['config', 'diff.renames', 'false'] });
-
-    // Witness: the setting is live for porcelain diff, which reports two files.
-    expect(DECODER.decode(gitOutside(repoPath, ['diff', '--numstat', `${base}`, `${head}`]).stdout).trim().split('\n')).toHaveLength(2);
-    expect(await git.changedFiles({ base, head })).toMatchObject([
-      { path: 'moved again.txt', previousPath: 'moved.txt', status: 'R' },
-    ]);
-  });
-
-  it('counts lines with the default algorithm when diff.algorithm is patience', async () => {
-    ({ git, repoPath } = await freshRepository());
-    const base = await writeCommit(git, [['style.css', '.foo1 {\n    margin: 0;\n}\n\n.bar {\n    margin: 0;\n}\n']]);
-    const head = await writeCommit(git, [
-      ['style.css', '.bar {\n    margin: 0;\n}\n\n.foo1 {\n    margin: 0;\n    color: green;\n}\n'],
-    ]);
-    const oracle = numstatOracle(repoPath, base, head);
-    await git.execute({ args: ['config', 'diff.algorithm', 'patience'] });
-
-    // Witness: porcelain diff with the setting counts differently.
-    const porcelain = DECODER.decode(gitOutside(repoPath, ['diff', '--numstat', `${base}`, `${head}`]).stdout).trim();
-    expect(porcelain).not.toBe(`${oracle[0].added}\t${oracle[0].removed}\tstyle.css`);
-    expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
-  });
-
-  it('names every path from the repository root when diff.relative is true in a subdirectory', async () => {
-    ({ repoPath } = await freshRepository({ bare: false }));
-    const subdirectory = path.join(repoPath, 'sub');
-    fs.mkdirSync(subdirectory);
-    git = await GitPlumbing.createDefault({ cwd: subdirectory });
-    const base = await writeCommit(git, [['top.txt', 'x\n']]);
-    const head = await writeCommit(git, [['top.txt', 'y\n']]);
-    const oracle = numstatOracle(repoPath, base, head);
-    await git.execute({ args: ['config', 'diff.relative', 'true'] });
-
-    expect(DECODER.decode(gitOutside(subdirectory, ['diff', '--numstat', `${base}`, `${head}`]).stdout).trim()).toBe('');
-    expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
+      expect(DECODER.decode(gitOutside(subdirectory, ['diff', '--numstat', `${base}`, `${head}`]).stdout).trim()).toBe('');
+      expect((await git.changedFiles({ base, head })).map(countProjection)).toEqual(oracle);
+    });
   });
 });
