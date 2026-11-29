@@ -34,11 +34,26 @@ The `exitPromise` must resolve to:
 
 ```typescript
 {
-  code: number;      // Exit code (0 for success)
-  stderr: string;    // Captured stderr content
-  timedOut: boolean; // Whether the process was killed due to timeout
+  code: number;           // Exit code (0 for success; never 0 after a timeout)
+  stderr: string;         // Captured stderr content
+  timedOut: boolean;      // Whether the call was stopped at its deadline
+  signal?: string | null; // The signal the process died of, when it was not the deadline
 }
 ```
+
+A process is complete when it has exited **and** both of its output pipes have
+ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential
+helpers), and a helper that outlives git keeps the pipe open, so exit alone is
+not completion. The built-in runners start each command as the leader of a new
+process group; at the deadline they send `SIGKILL` to the whole group and end
+both pipes, so a reader sees the end of stdout and `exitPromise` resolves with
+`timedOut: true`. A process killed by a signal of its own reports
+`timedOut: false` and that `signal`.
+
+Because completion includes the end of stdout, read `stdoutStream` to its end
+(or destroy it) before awaiting `exitPromise`, as `GitStream.collect()` does.
+The runners read ahead up to 64 KiB, so a short output completes without a
+reader.
 
 ## Example: Implementing an SSH Runner
 
@@ -108,6 +123,9 @@ interface SessionRunnerResult {
 `write()` must honor runtime backpressure. `closeInput()` and `terminate()` must
 be idempotent. `finished` must settle exactly once after success, timeout,
 termination, or early process exit, and stderr collection must stay bounded.
+The built-in session runners apply the same process-group deadline as `run()`:
+at the session's `timeout` they stop the whole group and end both pipes, and
+`terminate()` signals the whole group.
 Spawn failures are represented by a completed session with a nonzero code and
 an `error`; they do not bypass the `finished` contract.
 

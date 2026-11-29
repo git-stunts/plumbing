@@ -9,6 +9,13 @@ import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 import EnvironmentPolicy from '../../../domain/services/EnvironmentPolicy.js';
 import BoundedTextCollector from '../../BoundedTextCollector.js';
 import FailedSessionRunnerResult from '../../FailedSessionRunnerResult.js';
+import StoppableNodeStream from './StoppableNodeStream.js';
+
+/**
+ * POSIX process groups. Each child leads a new group, so a deadline can stop
+ * the child and every helper it started (git-stunts/plumbing#29).
+ */
+const PROCESS_GROUPS = globalThis.process?.platform !== 'win32';
 
 /**
  * Executes shell commands using Node.js spawn and always returns a stream.
@@ -22,6 +29,40 @@ export default class NodeShellRunner {
   }
 
   /**
+   * Signals the child's whole process group, falling back to the child alone.
+   * @param {import('node:child_process').ChildProcess} child
+   * @param {NodeJS.Signals} signal
+   * @private
+   */
+  static _signalGroup(child, signal) {
+    if (PROCESS_GROUPS && Number.isInteger(child.pid)) {
+      try {
+        globalThis.process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // The group has already gone; signal the leader as before.
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // The process may already be complete.
+    }
+  }
+
+  /**
+   * Resolves with the leader's exit, which does not wait for its pipes.
+   * @param {import('node:child_process').ChildProcess} child
+   * @returns {Promise<{code: number|null, signal: string|null}>}
+   * @private
+   */
+  static _exited(child) {
+    return new Promise((resolve) => {
+      child.once('exit', (code, signal) => resolve({ code, signal }));
+    });
+  }
+
+  /**
    * Opens a long-lived duplex command session.
    * @type {import('../../../ports/CommandSessionRunnerPort.js').CommandSessionRunner}
    */
@@ -32,12 +73,15 @@ export default class NodeShellRunner {
       : baseEnv;
     let child;
     try {
-      child = this._spawn(command, args, { cwd, env });
+      child = this._spawn(command, args, { cwd, env, detached: PROCESS_GROUPS });
     } catch (error) {
       return new FailedSessionRunnerResult(error);
     }
+    const stdout = new StoppableNodeStream(child.stdout);
+    const stderr = new StoppableNodeStream(child.stderr);
+    const exited = NodeShellRunner._exited(child);
     const stderrPromise = new BoundedTextCollector(maxStderrBytes)
-      .collect(child.stderr)
+      .collect(stderr.stream)
       .catch((error) => `[stderr collection failed: ${error.message}]`);
     let inputError = null;
     let terminated = false;
@@ -59,7 +103,7 @@ export default class NodeShellRunner {
           clearTimeout(timeoutId);
         }
         resolve({
-          code: code ?? 1,
+          code: timedOut && code === 0 ? 1 : (code ?? 1),
           error,
           signal,
           stderr: await stderrPromise,
@@ -68,18 +112,25 @@ export default class NodeShellRunner {
         });
       };
       child.once('error', (error) => void settle(1, null, error));
+      // 'close' follows exit and the end of every pipe, so a helper holding a
+      // pipe keeps the session open until the deadline.
       child.once('close', (code, signal) => void settle(code, signal));
+
+      if (typeof timeout === 'number' && timeout > 0) {
+        timeoutId = setTimeout(async () => {
+          timedOut = true;
+          child.stdin.destroy();
+          NodeShellRunner._signalGroup(child, 'SIGKILL');
+          stdout.stop();
+          stderr.stop();
+          const status = await exited;
+          void settle(status.code, status.signal);
+        }, timeout);
+      }
     });
 
-    if (typeof timeout === 'number' && timeout > 0) {
-      timeoutId = setTimeout(() => {
-        timedOut = true;
-        child.kill();
-      }, timeout);
-    }
-
     return SessionRunnerResultSchema.parse({
-      stdoutStream: child.stdout,
+      stdoutStream: stdout.stream,
       finished,
       write: async (bytes) => {
         if (inputError !== null) {
@@ -144,7 +195,7 @@ export default class NodeShellRunner {
         terminated = true;
         child.stdin.destroy();
         if (!child.killed) {
-          child.kill('SIGTERM');
+          NodeShellRunner._signalGroup(child, 'SIGTERM');
         }
       },
     });
@@ -161,7 +212,9 @@ export default class NodeShellRunner {
       ? { ...baseEnv, ...EnvironmentPolicy.filterOverrides(envOverrides) }
       : baseEnv;
 
-    const child = this._spawn(command, args, { cwd, env });
+    const child = this._spawn(command, args, { cwd, env, detached: PROCESS_GROUPS });
+    const stdout = new StoppableNodeStream(child.stdout);
+    const exited = NodeShellRunner._exited(child);
 
     if (child.stdin) {
       if (input) {
@@ -180,30 +233,54 @@ export default class NodeShellRunner {
 
     const exitPromise = new Promise((resolve) => {
       let timeoutId;
+      let timedOut = false;
+      let settled = false;
+      const settle = (result) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
+        resolve(result);
+      };
+      const settleExit = (code, signal) =>
+        settle({
+          code: timedOut && code === 0 ? 1 : (code ?? 1),
+          signal,
+          stderr,
+          timedOut,
+        });
+
       if (typeof timeout === 'number' && timeout > 0) {
-        timeoutId = setTimeout(() => {
-          child.kill();
-          resolve({ code: 1, stderr, timedOut: true });
+        timeoutId = setTimeout(async () => {
+          timedOut = true;
+          NodeShellRunner._signalGroup(child, 'SIGKILL');
+          stdout.stop();
+          child.stderr?.destroy();
+          const status = await exited;
+          settleExit(status.code, status.signal);
         }, timeout);
       }
 
-      child.on('exit', (code) => {
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
-        resolve({ code: code ?? 1, stderr, timedOut: false });
-      });
+      // 'close' follows exit and the end of every pipe, so a helper holding a
+      // pipe keeps the command open until the deadline.
+      child.once('close', (code, signal) => settleExit(code, signal));
 
-      child.on('error', (err) => {
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
-        resolve({ code: 1, stderr: `${stderr}\n${err.message}`, timedOut: false, error: err });
+      child.once('error', (err) => {
+        settle({
+          code: 1,
+          signal: null,
+          stderr: `${stderr}\n${err.message}`,
+          timedOut: false,
+          error: err,
+        });
       });
     });
 
     return RunnerResultSchema.parse({
-      stdoutStream: child.stdout,
+      stdoutStream: stdout.stream,
       exitPromise,
     });
   }

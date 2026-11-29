@@ -4,14 +4,77 @@
 
 import { RunnerResultSchema } from '../../../ports/RunnerResultSchema.js';
 import { SessionRunnerResultSchema } from '../../../ports/SessionRunnerResultSchema.js';
+import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 import EnvironmentPolicy from '../../../domain/services/EnvironmentPolicy.js';
 import BoundedTextCollector from '../../BoundedTextCollector.js';
 import FailedSessionRunnerResult from '../../FailedSessionRunnerResult.js';
+import ProcessDeadline from '../../ProcessDeadline.js';
+import StoppableWebStream from '../../StoppableWebStream.js';
+
+/**
+ * POSIX process groups. Each child leads a new group, so a deadline can stop
+ * the child and every helper it started (git-stunts/plumbing#29).
+ */
+const PROCESS_GROUPS = globalThis.process?.platform !== 'win32';
 
 /**
  * Executes shell commands using Bun.spawn and always returns a stream.
  */
 export default class BunShellRunner {
+  /**
+   * Signals the child's whole process group, falling back to the child alone.
+   * @param {import('bun').Subprocess} child
+   * @param {string} signal
+   * @private
+   */
+  static _signalGroup(child, signal) {
+    if (PROCESS_GROUPS && Number.isInteger(child.pid)) {
+      try {
+        globalThis.process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // The group has already gone; signal the leader as before.
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // The process may already be complete.
+    }
+  }
+
+  /**
+   * Resolves with the leader's exit, which does not wait for its pipes.
+   * @param {import('bun').Subprocess} child
+   * @returns {Promise<{code: number, signal: string|null, error?: Error}>}
+   * @private
+   */
+  static _exited(child) {
+    return child.exited.then(
+      (code) => ({ code, signal: child.signalCode ?? null }),
+      (error) => ({ code: 1, signal: null, error })
+    );
+  }
+
+  /**
+   * @param {string} command
+   * @param {string[]} args
+   * @param {string} [cwd]
+   * @param {Object} env
+   * @returns {import('bun').Subprocess}
+   * @private
+   */
+  static _spawn(command, args, cwd, env) {
+    return Bun.spawn([command, ...args], {
+      cwd,
+      env,
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      detached: PROCESS_GROUPS,
+    });
+  }
+
   /**
    * Opens a long-lived duplex command session.
    * @type {import('../../../ports/CommandSessionRunnerPort.js').CommandSessionRunner}
@@ -23,69 +86,43 @@ export default class BunShellRunner {
       : baseEnv;
     let child;
     try {
-      child = Bun.spawn([command, ...args], {
-        cwd,
-        env,
-        stdin: 'pipe',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
+      child = BunShellRunner._spawn(command, args, cwd, env);
     } catch (error) {
       return new FailedSessionRunnerResult(error);
     }
+    const stdout = new StoppableWebStream(child.stdout);
+    const stderr = new StoppableWebStream(child.stderr);
     const stderrPromise = new BoundedTextCollector(maxStderrBytes)
-      .collect(child.stderr)
+      .collect(stderr.stream)
       .catch((error) => `[stderr collection failed: ${error.message}]`);
     let terminated = false;
-    let timedOut = false;
-    let timeoutId;
-    const finished = (async () => {
+    const closeStdin = () => {
       try {
-        const code = await child.exited;
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-          timeoutId = undefined;
-        }
-        return {
-          code,
-          signal: null,
-          stderr: await stderrPromise,
-          terminated,
-          timedOut,
-        };
-      } catch (error) {
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-          timeoutId = undefined;
-        }
-        return {
-          code: 1,
-          error,
-          signal: null,
-          stderr: await stderrPromise,
-          terminated,
-          timedOut,
-        };
-      } finally {
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
+        child.stdin.end();
+      } catch {
+        // Input may already be closed after an early process exit.
       }
-    })();
+    };
 
-    if (typeof timeout === 'number' && timeout > 0) {
-      timeoutId = setTimeout(() => {
-        timedOut = true;
-        try {
-          child.kill();
-        } catch {
-          // The process may have exited between the timer and this callback.
-        }
-      }, timeout);
-    }
+    const finished = ProcessDeadline.settle({
+      exited: BunShellRunner._exited(child),
+      outputs: [stdout, stderr],
+      timeout,
+      onDeadline: () => {
+        closeStdin();
+        BunShellRunner._signalGroup(child, 'SIGKILL');
+      },
+    }).then(async ({ code, signal, error, timedOut }) => ({
+      code: timedOut && code === 0 ? 1 : code,
+      ...(error === undefined ? {} : { error }),
+      signal,
+      stderr: await stderrPromise,
+      terminated,
+      timedOut,
+    }));
 
     return SessionRunnerResultSchema.parse({
-      stdoutStream: child.stdout,
+      stdoutStream: stdout.stream,
       finished,
       write: async (bytes) => {
         child.stdin.write(bytes);
@@ -96,16 +133,8 @@ export default class BunShellRunner {
       },
       terminate: () => {
         terminated = true;
-        try {
-          child.stdin.end();
-        } catch {
-          // Input may already be closed after an early process exit.
-        }
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // Termination is idempotent.
-        }
+        closeStdin();
+        BunShellRunner._signalGroup(child, 'SIGTERM');
       },
     });
   }
@@ -121,55 +150,36 @@ export default class BunShellRunner {
       ? { ...baseEnv, ...EnvironmentPolicy.filterOverrides(envOverrides) }
       : baseEnv;
 
-    const process = Bun.spawn([command, ...args], {
-      cwd,
-      env,
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const child = BunShellRunner._spawn(command, args, cwd, env);
 
     if (input) {
-      process.stdin.write(input);
-      process.stdin.end();
+      child.stdin.write(input);
+      child.stdin.end();
     } else {
-      process.stdin.end();
+      child.stdin.end();
     }
 
-    const exitPromise = (async () => {
-      let timeoutId;
-      const timeoutPromise =
-        timeout && timeout > 0
-          ? new Promise((resolve) => {
-              timeoutId = setTimeout(() => {
-                try {
-                  process.kill();
-                } catch {
-                  /* ignore */
-                }
-                resolve({ code: 1, stderr: 'Command timed out', timedOut: true });
-              }, timeout);
-            })
-          : null;
+    const stdout = new StoppableWebStream(child.stdout);
+    const stderr = new StoppableWebStream(child.stderr);
+    const stderrPromise = new BoundedTextCollector(DEFAULT_MAX_STDERR_SIZE)
+      .collect(stderr.stream)
+      .catch((error) => `[stderr collection failed: ${error.message}]`);
 
-      const completionPromise = (async () => {
-        const code = await process.exited;
-        const stderr = await new Response(process.stderr).text();
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
-        return { code, stderr, timedOut: false };
-      })();
-
-      if (!timeoutPromise) {
-        return completionPromise;
-      }
-
-      return Promise.race([completionPromise, timeoutPromise]);
-    })();
+    const exitPromise = ProcessDeadline.settle({
+      exited: BunShellRunner._exited(child),
+      outputs: [stdout, stderr],
+      timeout,
+      onDeadline: () => BunShellRunner._signalGroup(child, 'SIGKILL'),
+    }).then(async ({ code, signal, error, timedOut }) => ({
+      code: timedOut && code === 0 ? 1 : code,
+      ...(error === undefined ? {} : { error }),
+      signal,
+      stderr: await stderrPromise,
+      timedOut,
+    }));
 
     return RunnerResultSchema.parse({
-      stdoutStream: process.stdout,
+      stdoutStream: stdout.stream,
       exitPromise,
     });
   }

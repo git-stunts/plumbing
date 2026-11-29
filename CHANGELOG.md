@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Deadlines stop the whole process group**: The Node, Bun, and Deno runners
+  start each command as the leader of a new process group. At the deadline of
+  `run()` or of a session opened with a `timeout`, they send `SIGKILL` to the
+  group, so helpers git started (remote helpers, hooks, pagers, credential
+  helpers) stop with it, and they end both output pipes, so a pipe held open
+  by any process no longer holds the caller past the deadline
+  (git-stunts/plumbing#29). `terminate()` signals the group too.
+
+### Changed
+
+- A command or session is complete when it has exited and both of its pipes
+  have ended, not at exit alone. A helper that outlives git and holds a pipe
+  now makes the call time out at its deadline, with `timedOut: true` and a
+  nonzero `code`, instead of hanging. A process killed by a signal of its own
+  reports `timedOut: false` and its `signal` from every runner and from
+  sessions on Bun. On Bun and Deno, `run()` stderr is the bounded text the
+  process wrote (no longer the literal `Command timed out` on a timeout).
+
 ## [3.3.3] - 2026-11-01
 
 ### Changed
