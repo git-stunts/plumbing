@@ -7,3 +7,4 @@ export { default as InvalidGitObjectTypeError } from './src/domain/errors/Invali
 export { default as ProhibitedFlagError } from './src/domain/errors/ProhibitedFlagError.js';
 export { default as ValidationError } from './src/domain/errors/ValidationError.js';
 export { default as UnsupportedCapabilityError } from './src/domain/errors/UnsupportedCapabilityError.js';
+export { default as UnreadOutputLimitError } from './src/domain/errors/UnreadOutputLimitError.js';

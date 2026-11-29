@@ -142,6 +142,14 @@ completion or `terminate()`/`abort()` when abandoning work. Plumbing owns the
 process and Git protocol mechanics only; callers such as `@git-stunts/git-cas`
 own pooling, chunking, caching, retention, and eviction policy.
 
+Each command and session runs as the leader of its own process group (not on
+Windows). A deadline or `terminate()` stops git together with any helper it
+started, output nobody reads never holds completion, and a running command
+does not outlive the process that started it: plumbing passes `SIGINT`,
+`SIGTERM` and `SIGHUP` on to it and stops it on exit. On Deno, stopping the
+group needs unscoped `--allow-run`. See
+[Custom Runners](./docs/CUSTOM_RUNNERS.md) for the exact completion rules.
+
 The Docker-only microbenchmark compares one-at-a-time operations with bounded
 batch windows or a persistent ref session against fresh SHA-256 repositories.
 It records elapsed time, Git process topology, stdin write count, and exact
