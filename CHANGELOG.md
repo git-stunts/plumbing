@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Typed changed-files read**: `changedFiles({ base, head, renames })` returns
+  one validated `GitChangedFile` per file changed between two commits, from
+  `git diff-tree -r --numstat -z`, with `-M` or `--no-renames`. A rename is
+  one entry with `previousPath`; a binary file is `binary: true` with `null`
+  counts; `pathBytes` keeps paths that are not UTF-8 exact. Output is bounded
+  by `maxBytes` (`OUTPUT_LIMIT_EXCEEDED`). Porcelain `diff.*` settings do not
+  change the result (git-stunts/plumbing#28).
+
 ### Fixed
 
 - **Deadlines stop the whole process group**: The Node, Bun, and Deno runners

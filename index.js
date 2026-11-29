@@ -29,6 +29,7 @@ import ExecutionOrchestrator from './src/domain/services/ExecutionOrchestrator.j
 import GitBinaryChecker from './src/domain/services/GitBinaryChecker.js';
 import GitCommandBuilder from './src/domain/services/GitCommandBuilder.js';
 import GitPersistenceService from './src/domain/services/GitPersistenceService.js';
+import GitNumstatDecoder from './src/domain/services/GitNumstatDecoder.js';
 
 // Infrastructure
 import GitStream from './src/infrastructure/GitStream.js';
@@ -37,6 +38,30 @@ import GitCatFileSession from './src/infrastructure/protocols/GitCatFileSession.
 import GitFastImportSession from './src/infrastructure/protocols/GitFastImportSession.js';
 import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js';
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
+
+const CHANGED_FILES = 'GitPlumbing.changedFiles';
+
+/**
+ * Accepts a GitSha or a string that is one.
+ * @param {string} name
+ * @param {unknown} value
+ * @returns {GitSha}
+ */
+function commitArgument(name, value) {
+  if (value instanceof GitSha) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    try {
+      return GitSha.from(value);
+    } catch {
+      // Reported below with the argument's name.
+    }
+  }
+  throw new InvalidArgumentError(`${name} must be a commit id (GitSha)`, CHANGED_FILES, {
+    [name]: value,
+  });
+}
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -393,8 +418,66 @@ export default class GitPlumbing {
    * @param {number} [options.maxBytes]
    * @returns {Promise<GitChangedFile[]>}
    */
-  async changedFiles(_options = {}) {
-    throw new Error('not implemented');
+  async changedFiles({ base, head, renames = true, maxBytes = DEFAULT_MAX_BUFFER_SIZE } = {}) {
+    const from = commitArgument('base', base);
+    const to = commitArgument('head', head);
+    if (typeof renames !== 'boolean') {
+      throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
+    }
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+      throw new InvalidArgumentError('maxBytes must be a positive integer', CHANGED_FILES, {
+        maxBytes,
+      });
+    }
+
+    // diff-tree is plumbing: it reads no porcelain diff.* settings
+    // (diff.renames, diff.algorithm, diff.relative), so the flags here decide.
+    const args = [
+      'diff-tree',
+      '-r',
+      '--numstat',
+      '-z',
+      renames ? '-M' : '--no-renames',
+      from.toString(),
+      to.toString(),
+    ];
+    const stream = await this.executeStream({ args });
+    const chunks = [];
+    let total = 0;
+    try {
+      for await (const chunk of stream) {
+        const bytes = chunk instanceof Uint8Array ? chunk : new TextEncoder().encode(String(chunk));
+        total += bytes.length;
+        if (total > maxBytes) {
+          throw new GitPlumbingError('git diff-tree output exceeds maxBytes', CHANGED_FILES, {
+            code: 'OUTPUT_LIMIT_EXCEEDED',
+            args,
+            maxBytes,
+          });
+        }
+        chunks.push(bytes);
+      }
+    } finally {
+      await stream.destroy();
+    }
+
+    const result = await stream.finished;
+    if (result.code !== 0) {
+      throw new GitPlumbingError(`git diff-tree failed with code ${result.code}`, CHANGED_FILES, {
+        args,
+        code: result.code,
+        stderr: result.stderr,
+        timedOut: result.timedOut,
+      });
+    }
+
+    const output = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      output.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return GitNumstatDecoder.decode(output);
   }
 
   /**

@@ -92,6 +92,33 @@ for await (const chunk of stream) {
 await stream.finished;
 ```
 
+### Changed Files Between Two Commits
+
+`changedFiles()` returns one typed, validated `GitChangedFile` per file changed
+between two commits, with added and removed line counts. It runs
+`git diff-tree -r --numstat -z` and decodes git's `-z` records itself, so no
+caller parses git's text:
+
+```javascript
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-repo' });
+const files = await plumbing.changedFiles({ base: baseSha, head: headSha });
+
+for (const { path, previousPath, added, removed, binary } of files) {
+  // A rename is one entry with previousPath, never a removal plus an addition.
+  // A binary file is binary: true with added and removed both null.
+}
+```
+
+`renames` defaults to `true` (`-M`); `renames: false` passes `--no-renames` and
+reports a rename as a removal and an addition. `diff-tree` is plumbing, so a
+user's `diff.renames`, `diff.algorithm` and `diff.relative` settings do not
+change the result, and paths are always relative to the repository root.
+`path` is the path decoded as UTF-8; `pathBytes` (and `previousPathBytes`) hold
+the exact bytes git named, for paths that are not UTF-8. The output is bounded
+by `maxBytes` (default 10 MiB); past it the call fails with
+`OUTPUT_LIMIT_EXCEEDED`. Working-tree diffs, patches and pathspecs are not
+offered.
+
 ### Persistent Git Protocol Sessions
 
 Repeated object operations can share one stock Git process. The typed session
