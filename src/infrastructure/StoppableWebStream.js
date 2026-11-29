@@ -1,32 +1,51 @@
 /**
- * @fileoverview A Web stream view of a child's output pipe that a deadline can end
+ * @fileoverview A Web stream view of a child's output pipe that is always drained
  */
 
+import UnreadOutputLimitError from '../domain/errors/UnreadOutputLimitError.js';
+import { DEFAULT_MAX_BUFFER_SIZE } from '../ports/RunnerOptionsSchema.js';
+
 /**
- * Bytes read ahead of the consumer, like an operating-system pipe buffer, so a
- * short output reaches its end even when nobody is reading yet.
+ * Bytes a reader may fall behind before the view stops reading its pipe.
  */
 export const DEFAULT_READ_AHEAD_BYTES = 64 * 1024;
 
 /**
- * Wraps one output pipe of a child process.
+ * Wraps one output pipe of a child process so that completion never waits on
+ * output nobody reads (git-stunts/plumbing#29).
  *
- * A helper the child started (a remote helper, a hook, a pager) inherits the
- * pipe and can hold it open after the child is gone. `stop()` ends the view
- * cleanly, after the bytes already queued, and cancels the source, so a pipe
- * held by any process never holds the reader past a deadline.
+ * - While nobody holds a reader, the pipe is read continuously into the view,
+ *   up to `maxUnreadBytes`. Beyond that the view fails with
+ *   `UnreadOutputLimitError` and the rest of the pipe is read and discarded, so
+ *   the process still finishes.
+ * - While a reader holds the view, it reads at its own pace: the pipe is read
+ *   only `readAheadBytes` ahead of it, as an operating-system pipe would be.
+ * - `stop()` ends the view after the bytes already queued and releases the
+ *   pipe, so a pipe held open by a helper never holds the caller.
+ * - `cancel()` by the reader releases the pipe too, so the child sees a closed
+ *   pipe, as before.
+ *
+ * `drained` settles when the pipe has ended or been released.
  */
 export default class StoppableWebStream {
   /**
    * @param {ReadableStream<Uint8Array>} source
    * @param {Object} [options]
    * @param {number} [options.readAheadBytes=DEFAULT_READ_AHEAD_BYTES]
+   * @param {number} [options.maxUnreadBytes=DEFAULT_MAX_BUFFER_SIZE]
    */
-  constructor(source, { readAheadBytes = DEFAULT_READ_AHEAD_BYTES } = {}) {
+  constructor(
+    source,
+    { readAheadBytes = DEFAULT_READ_AHEAD_BYTES, maxUnreadBytes = DEFAULT_MAX_BUFFER_SIZE } = {}
+  ) {
     this._reader = source.getReader();
-    this._done = false;
+    this._readAheadBytes = readAheadBytes;
+    this._maxUnreadBytes = maxUnreadBytes;
+    this._viewEnded = false;
+    this._released = false;
+    this._wake = null;
     this._controller = null;
-    /** Settles when the source has ended, was cancelled, or was stopped. */
+    /** Settles when the pipe has ended or been released. */
     this.drained = new Promise((resolve) => {
       this._resolveDrained = resolve;
     });
@@ -36,56 +55,109 @@ export default class StoppableWebStream {
         start: (controller) => {
           this._controller = controller;
         },
-        pull: async (controller) => {
-          let chunk;
-          try {
-            chunk = await this._reader.read();
-          } catch (error) {
-            if (!this._done) {
-              this._finish();
-              controller.error(error);
-            }
-            return;
-          }
-          if (this._done) {
-            return;
-          }
-          if (chunk.done) {
-            this._finish();
-            controller.close();
-            return;
-          }
-          controller.enqueue(chunk.value);
+        pull: () => {
+          this._wakePump();
         },
-        cancel: async (reason) => {
-          this._finish();
-          await this._reader.cancel(reason).catch(() => {});
+        cancel: () => {
+          this._viewEnded = true;
+          this._release();
         },
       },
       { highWaterMark: readAheadBytes, size: (chunk) => chunk?.byteLength ?? 1 }
     );
+    void this._pump();
   }
 
   /**
-   * Ends the view after its queued bytes and releases the source pipe.
+   * Ends the view after its queued bytes and releases the pipe.
    * Repeated calls are harmless.
    */
   stop() {
-    if (this._done) {
-      return;
-    }
-    this._finish();
-    try {
-      this._controller.close();
-    } catch {
-      // The consumer may already have cancelled the view.
-    }
-    this._reader.cancel().catch(() => {});
+    this._endView();
+    this._release();
   }
 
   /** @private */
-  _finish() {
-    this._done = true;
-    this._resolveDrained();
+  _unreadBytes() {
+    return this._readAheadBytes - (this._controller.desiredSize ?? 0);
+  }
+
+  /** @private */
+  async _pump() {
+    try {
+      while (!this._released) {
+        if (!this._viewEnded && this.stream.locked && this._controller.desiredSize <= 0) {
+          await new Promise((resolve) => {
+            this._wake = resolve;
+          });
+          continue;
+        }
+        const chunk = await this._reader.read();
+        if (chunk.done) {
+          break;
+        }
+        this._accept(chunk.value);
+      }
+      this._endView();
+    } catch (error) {
+      this._failView(error);
+    } finally {
+      this._released = true;
+      this._resolveDrained();
+    }
+  }
+
+  /** @private */
+  _accept(bytes) {
+    if (this._viewEnded) {
+      return;
+    }
+    if (!this.stream.locked && this._unreadBytes() + bytes.byteLength > this._maxUnreadBytes) {
+      this._failView(new UnreadOutputLimitError(this._maxUnreadBytes, 'StoppableWebStream'));
+      return;
+    }
+    this._controller.enqueue(bytes);
+  }
+
+  /** @private */
+  _endView() {
+    if (this._viewEnded) {
+      return;
+    }
+    this._viewEnded = true;
+    try {
+      this._controller.close();
+    } catch {
+      // The reader may already have cancelled the view.
+    }
+  }
+
+  /** @private */
+  _failView(error) {
+    if (this._viewEnded) {
+      return;
+    }
+    this._viewEnded = true;
+    try {
+      this._controller.error(error);
+    } catch {
+      // The reader may already have cancelled the view.
+    }
+  }
+
+  /** @private */
+  _release() {
+    if (!this._released) {
+      this._released = true;
+      this._reader.cancel().catch(() => {});
+    }
+    this._wakePump();
+  }
+
+  /** @private */
+  _wakePump() {
+    const wake = this._wake;
+    this._wake = null;
+    wake?.();
   }
 }

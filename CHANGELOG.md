@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The next release is 4.0.0: the entries marked **BREAKING** change how a
+command or session completes and what a timeout reports.
+
 ### Added
 
 - **Batched, isolated merge answers**: `openMergeTreeSession({ attributesFrom })`
@@ -26,11 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sessionRunner.capabilities`; `ByteReader.readUntil()` reads NUL-terminated
   fields.
 
-### Changed
-
-- The Node test image is `node:20-trixie-slim` (git 2.47.3), like the Bun and
-  Deno images; `node:20-slim` installed git 2.39.5.
-
 ### Fixed
 
 - **Deadlines stop the whole process group**: The Node, Bun, and Deno runners
@@ -39,17 +37,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   group, so helpers git started (remote helpers, hooks, pagers, credential
   helpers) stop with it, and they end both output pipes, so a pipe held open
   by any process no longer holds the caller past the deadline
-  (git-stunts/plumbing#29). `terminate()` signals the group too.
+  (git-stunts/plumbing#29). `terminate()` sends `SIGTERM` to the group.
+- **Git does not outlive its parent**: Because each command leads its own
+  group, a terminal's Ctrl-C no longer reaches it directly. While any command
+  or session runs, plumbing listens for `SIGINT`, `SIGTERM` and `SIGHUP`
+  (`Deno.addSignalListener` on Deno): it sends the same signal to every live
+  group, removes its listeners, and raises the signal again on the current
+  process, so the process ends as it would have without plumbing. If the
+  application has its own listener for that signal, plumbing does not raise
+  it again on Node and Bun; Deno cannot tell, so an application listener sees
+  the signal twice. On process exit (`unload` on Deno) plumbing sends
+  `SIGTERM` to every live group synchronously. The listeners are removed when
+  the last command completes.
+- **Completion never waits on output nobody reads**: Both output pipes are
+  drained continuously. While nobody reads stdout, the runner keeps up to
+  10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; a reader that reads
+  sets the pace itself, with 64 KiB of read-ahead. A terminated session whose
+  output was never read, a Bun session that exits with output unread, and a
+  `run()` whose caller awaits `exitPromise` before reading no longer hang or
+  wait for the deadline. `terminate()` releases stdout at once and stderr once
+  git has exited.
+- **Input a command never reads**: A `run()` whose child exits without reading
+  its `input` reports the child's exit status. Node no longer crashes on an
+  unhandled `EPIPE`, Bun no longer leaves an unhandled rejection, and Deno no
+  longer writes the input before arming the deadline.
+- **Timeouts say so**: An `execute()` stopped at its deadline fails with
+  `Git command timed out (code …)` and `details.timedOut: true`, and is not
+  retried, instead of presenting the kill's exit code as git's own failure.
+- **No group id is signalled twice**: After `SIGKILL` reached a group, or
+  after the command completed, its id is never signalled again, so a reused
+  pid is never signalled; `terminate()` after a deadline does nothing.
 
 ### Changed
 
-- A command or session is complete when it has exited and both of its pipes
-  have ended, not at exit alone. A helper that outlives git and holds a pipe
-  now makes the call time out at its deadline, with `timedOut: true` and a
-  nonzero `code`, instead of hanging. A process killed by a signal of its own
-  reports `timedOut: false` and its `signal` from every runner and from
-  sessions on Bun. On Bun and Deno, `run()` stderr is the bounded text the
+- **BREAKING**: A command or session is complete when it has exited and both
+  of its pipes have ended, not at exit alone. A helper that outlives git and
+  holds a pipe now makes the call time out at its deadline, with
+  `timedOut: true` and a nonzero `code`, instead of hanging. A session without
+  a `timeout` waits for such a helper until `terminate()`.
+- **BREAKING**: More than 10 MiB of stdout arriving while nobody reads it fails
+  the stream with `UnreadOutputLimitError` (`UNREAD_OUTPUT_LIMIT_EXCEEDED`);
+  the rest is discarded so the command still finishes. On Bun the runner used
+  to buffer without bound; on Node the call used to wait for its deadline.
+- **BREAKING**: Timeout codes. A deadline that kills git now reports the
+  runtime's code for a `SIGKILL`ed process: `137` on Bun and Deno (it was `1`
+  with stderr `Command timed out`), still `1` on Node. `signal` is the signal
+  the leader died of, whoever sent it: a deadline that kills git reports
+  `timedOut: true` with `signal: "SIGKILL"`; a deadline that fires after git
+  had exited, while a helper held a pipe, reports `timedOut: true` with git's
+  own exit and `signal: null`, and a nonzero `code`. A process killed by a
+  signal of its own reports `timedOut: false` and that `signal` from every
+  runner and from sessions on Bun.
+- **BREAKING**: On Bun and Deno, `run()` stderr is the bounded text the
   process wrote (no longer the literal `Command timed out` on a timeout).
+- A result whose group signal was refused carries `groupSignalError`, and the
+  leader alone was signalled. Deno needs unscoped `--allow-run` to signal a
+  group (`Deno.kill(-pid)`); with a scoped one (`--allow-run=git`) every
+  deadline and `terminate()` reports it.
+- On Windows there are no process groups: the runners signal git alone, as
+  before, and helpers git started are not stopped.
+- The Node test image is `node:20-trixie-slim` (git 2.47.3), like the Bun and
+  Deno images; `node:20-slim` installed git 2.39.5.
 
 ## [3.3.3] - 2026-11-01
 
