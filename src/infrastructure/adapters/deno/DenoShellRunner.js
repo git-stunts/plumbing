@@ -8,7 +8,9 @@ import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 import EnvironmentPolicy from '../../../domain/services/EnvironmentPolicy.js';
 import BoundedTextCollector from '../../BoundedTextCollector.js';
 import FailedSessionRunnerResult from '../../FailedSessionRunnerResult.js';
+import { SESSION_ISOLATION } from '../../../ports/CommandSessionRunnerPort.js';
 import ProcessDeadline from '../../ProcessDeadline.js';
+import ProcessGroup from '../../ProcessGroup.js';
 import StoppableWebStream from '../../StoppableWebStream.js';
 
 const ENCODER = new TextEncoder();
@@ -23,26 +25,24 @@ const PROCESS_GROUPS = globalThis.Deno?.build?.os !== 'windows';
  * Executes shell commands using Deno.Command and always returns a stream.
  */
 export default class DenoShellRunner {
+  /** Session options this runner honours beyond the base contract. */
+  static capabilities = Object.freeze([SESSION_ISOLATION]);
+
   /**
-   * Signals the child's whole process group, falling back to the child alone.
+   * The group is signalled with `Deno.kill(-pid)`, which needs unscoped
+   * `--allow-run`. With a scoped one (`--allow-run=git`) Deno refuses it: the
+   * leader alone is signalled and the completion reports `groupSignalError`.
    * @param {Deno.ChildProcess} child
-   * @param {Deno.Signal} signal
+   * @returns {ProcessGroup}
    * @private
    */
-  static _signalGroup(child, signal) {
-    if (PROCESS_GROUPS && Number.isInteger(child.pid)) {
-      try {
-        Deno.kill(-child.pid, signal);
-        return;
-      } catch {
-        // The group has already gone; signal the leader as before.
-      }
-    }
-    try {
-      child.kill(signal);
-    } catch {
-      // The process may already be complete.
-    }
+  static _group(child) {
+    return new ProcessGroup({
+      pid: child.pid,
+      grouped: PROCESS_GROUPS,
+      signalProcess: (pid, signal) => Deno.kill(pid, signal),
+      signalLeader: (signal) => child.kill(signal),
+    });
   }
 
   /**
@@ -82,17 +82,20 @@ export default class DenoShellRunner {
    * Opens a long-lived duplex command session.
    * @type {import('../../../ports/CommandSessionRunnerPort.js').CommandSessionRunner}
    */
-  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides }) {
+  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides, isolation }) {
     const baseEnv = EnvironmentPolicy.filter(Deno.env.toObject());
-    const env = envOverrides
+    const callerEnv = envOverrides
       ? { ...baseEnv, ...EnvironmentPolicy.filterOverrides(envOverrides) }
       : baseEnv;
+    const env = isolation ? EnvironmentPolicy.isolate(callerEnv, isolation) : callerEnv;
     let child;
     try {
       child = DenoShellRunner._spawn(command, args, cwd, env);
     } catch (error) {
       return new FailedSessionRunnerResult(error);
     }
+    const group = DenoShellRunner._group(child);
+    const exited = DenoShellRunner._exited(child);
     const writer = child.stdin.getWriter();
     const stdout = new StoppableWebStream(child.stdout);
     const stderr = new StoppableWebStream(child.stderr);
@@ -109,14 +112,15 @@ export default class DenoShellRunner {
     };
 
     const finished = ProcessDeadline.settle({
-      exited: DenoShellRunner._exited(child),
+      exited,
       outputs: [stdout, stderr],
       timeout,
       onDeadline: () => {
         void closeInput(true).catch(() => {});
-        DenoShellRunner._signalGroup(child, 'SIGKILL');
+        group.signal('SIGKILL');
       },
     }).then(async ({ code, signal, error, timedOut }) => {
+      group.complete();
       let processError = error ?? null;
       try {
         await closeInput(true);
@@ -133,6 +137,7 @@ export default class DenoShellRunner {
         stderr: await stderrPromise,
         terminated,
         timedOut,
+        ...(group.signalError === undefined ? {} : { groupSignalError: group.signalError }),
       };
     });
 
@@ -144,7 +149,11 @@ export default class DenoShellRunner {
       terminate: () => {
         terminated = true;
         void closeInput(true).catch(() => {});
-        DenoShellRunner._signalGroup(child, 'SIGTERM');
+        group.signal('SIGTERM');
+        // Output nobody will read must not hold completion, and a helper that
+        // outlives the leader must not hold stderr open.
+        stdout.stop();
+        void exited.then(() => stderr.stop());
       },
     });
   }
@@ -161,14 +170,17 @@ export default class DenoShellRunner {
       : baseEnv;
 
     const child = DenoShellRunner._spawn(command, args, cwd, env);
-
-    if (input && child.stdin) {
-      const writer = child.stdin.getWriter();
-      writer.write(typeof input === 'string' ? ENCODER.encode(input) : input);
+    const group = DenoShellRunner._group(child);
+    // Input is written while the deadline runs: a child that never reads it
+    // must not hold the call before its deadline is armed, and a child that
+    // exits without reading it reports its exit status, not a write error.
+    const writer = child.stdin.getWriter();
+    const inputWritten = (async () => {
+      if (input) {
+        await writer.write(typeof input === 'string' ? ENCODER.encode(input) : input);
+      }
       await writer.close();
-    } else if (child.stdin) {
-      await child.stdin.close();
-    }
+    })().catch(() => {});
 
     const stdout = new StoppableWebStream(child.stdout);
     const stderr = new StoppableWebStream(child.stderr);
@@ -180,14 +192,23 @@ export default class DenoShellRunner {
       exited: DenoShellRunner._exited(child),
       outputs: [stdout, stderr],
       timeout,
-      onDeadline: () => DenoShellRunner._signalGroup(child, 'SIGKILL'),
-    }).then(async ({ code, signal, error, timedOut }) => ({
-      code: timedOut && code === 0 ? 1 : code,
-      ...(error === undefined ? {} : { error }),
-      signal,
-      stderr: await stderrPromise,
-      timedOut,
-    }));
+      onDeadline: () => {
+        void writer.abort().catch(() => {});
+        group.signal('SIGKILL');
+      },
+    }).then(async ({ code, signal, error, timedOut }) => {
+      group.complete();
+      void writer.abort().catch(() => {});
+      await inputWritten;
+      return {
+        code: timedOut && code === 0 ? 1 : code,
+        ...(error === undefined ? {} : { error }),
+        signal,
+        stderr: await stderrPromise,
+        timedOut,
+        ...(group.signalError === undefined ? {} : { groupSignalError: group.signalError }),
+      };
+    });
 
     return RunnerResultSchema.parse({
       stdoutStream: stdout.stream,

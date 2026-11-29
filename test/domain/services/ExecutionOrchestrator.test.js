@@ -66,3 +66,30 @@ describe('ExecutionOrchestrator', () => {
     expect(attempts).toBe(2);
   });
 });
+describe('ExecutionOrchestrator after a deadline', () => {
+  // Oracle: git-stunts/plumbing#30 review. The runner reports a command it
+  // stopped at its deadline with timedOut: true; the error must say so rather
+  // than present the kill's exit code as git's own failure.
+  it('reports a command stopped at its deadline as timed out', async () => {
+    const orchestrator = new ExecutionOrchestrator();
+    const execute = async () => ({
+      stdout: '',
+      result: { code: 137, stderr: '', signal: 'SIGKILL', timedOut: true },
+    });
+
+    const error = await orchestrator
+      .orchestrate({
+        execute,
+        retryPolicy: CommandRetryPolicy.default(),
+        args: ['fetch'],
+        traceId: 'trace',
+      })
+      .then(
+        () => null,
+        (failure) => failure
+      );
+
+    expect(error.message).toMatch(/timed out/u);
+    expect(error.details).toMatchObject({ timedOut: true, code: 137, signal: 'SIGKILL' });
+  });
+});

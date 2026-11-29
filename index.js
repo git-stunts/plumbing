@@ -4,6 +4,7 @@
 
 import { RunnerOptionsSchema, DEFAULT_MAX_BUFFER_SIZE } from './src/ports/RunnerOptionsSchema.js';
 import { SessionRunnerOptionsSchema } from './src/ports/SessionRunnerOptionsSchema.js';
+import { SESSION_ISOLATION } from './src/ports/CommandSessionRunnerPort.js';
 
 // Value Objects
 import GitSha from './src/domain/value-objects/GitSha.js';
@@ -11,6 +12,7 @@ import GitRef from './src/domain/value-objects/GitRef.js';
 import GitSignature from './src/domain/value-objects/GitSignature.js';
 import CommandRetryPolicy from './src/domain/value-objects/CommandRetryPolicy.js';
 import GitChangedFile from './src/domain/value-objects/GitChangedFile.js';
+import GitMergeResult from './src/domain/value-objects/GitMergeResult.js';
 
 // Entities
 import GitBlob from './src/domain/entities/GitBlob.js';
@@ -22,6 +24,7 @@ import GitObjectMissingError from './src/domain/errors/GitObjectMissingError.js'
 import GitProtocolError from './src/domain/errors/GitProtocolError.js';
 import InvalidArgumentError from './src/domain/errors/InvalidArgumentError.js';
 import UnsupportedCapabilityError from './src/domain/errors/UnsupportedCapabilityError.js';
+import SessionTerminatedError from './src/domain/errors/SessionTerminatedError.js';
 import CommandSanitizer from './src/domain/services/CommandSanitizer.js';
 import ShellRunnerFactory from './src/infrastructure/factories/ShellRunnerFactory.js';
 import GitRepositoryService from './src/domain/services/GitRepositoryService.js';
@@ -38,6 +41,14 @@ import GitCatFileSession from './src/infrastructure/protocols/GitCatFileSession.
 import GitFastImportSession from './src/infrastructure/protocols/GitFastImportSession.js';
 import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js';
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
+import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
+import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
+
+/**
+ * git 2.41 and 2.42 accept `--attr-source` with `merge-tree` but segfault on it;
+ * git 2.43.0 carries the fix (git commit e95bafc52f).
+ */
+const MERGE_TREE_MIN_GIT = Object.freeze([2, 43]);
 
 const CHANGED_FILES = 'GitPlumbing.changedFiles';
 
@@ -102,11 +113,15 @@ export {
   GitProtocolError,
   InvalidArgumentError,
   UnsupportedCapabilityError,
+  SessionTerminatedError,
   CommandSession,
   GitCatFileSession,
   GitFastImportSession,
   GitMktreeSession,
   GitUpdateRefSession,
+  GitMergeTreeSession,
+  GitMergeResult,
+  SESSION_ISOLATION,
   CommandRetryPolicy,
   GitRepositoryService,
 };
@@ -296,6 +311,15 @@ export default class GitPlumbing {
    * @returns {Promise<CommandSession>}
    */
   async openSession({ args, env, maxStderrBytes, timeout }) {
+    return await this._openSession({ args, env, maxStderrBytes, timeout });
+  }
+
+  /**
+   * Opens a session, optionally isolated. Only plumbing's own typed sessions
+   * pass `isolation`; `openSession()` cannot.
+   * @private
+   */
+  async _openSession({ args, env, maxStderrBytes, timeout, isolation }) {
     this.sanitizer.sanitize(args);
     if (typeof this.sessionRunner !== 'function') {
       throw new UnsupportedCapabilityError('duplex command sessions', 'GitPlumbing.openSession');
@@ -308,6 +332,7 @@ export default class GitPlumbing {
         env,
         maxStderrBytes,
         timeout,
+        isolation,
       });
       return new CommandSession(await this.sessionRunner(options));
     } catch (error) {
@@ -392,6 +417,131 @@ export default class GitPlumbing {
       timeout,
     });
     return new GitUpdateRefSession(session);
+  }
+
+  /**
+   * Opens a typed, batched `git merge-tree --write-tree --stdin` session.
+   * @param {Object} options
+   * @param {GitSha|string} options.attributesFrom - Commit whose committed .gitattributes apply.
+   * @param {boolean} [options.allowUnrelatedHistories=false]
+   * @param {number} [options.maxStderrBytes]
+   * @param {number} [options.timeout] - Deadline of each mergeMany() call's git process.
+   * @returns {Promise<GitMergeTreeSession>}
+   */
+  async openMergeTreeSession({
+    attributesFrom,
+    allowUnrelatedHistories = false,
+    maxStderrBytes,
+    timeout,
+  } = {}) {
+    const operation = 'GitPlumbing.openMergeTreeSession';
+    const source = commitId(attributesFrom, 'attributesFrom', operation);
+    if (typeof allowUnrelatedHistories !== 'boolean') {
+      throw new InvalidArgumentError('allowUnrelatedHistories must be a boolean', operation, {
+        allowUnrelatedHistories,
+      });
+    }
+    if (typeof this.sessionRunner !== 'function') {
+      throw new UnsupportedCapabilityError('duplex command sessions', operation);
+    }
+    // Fail closed: a runner that ignored the isolation would merge with the
+    // user's configuration and attributes and say nothing.
+    const capabilities = this.sessionRunner.capabilities;
+    if (!Array.isArray(capabilities) || !capabilities.includes(SESSION_ISOLATION)) {
+      throw new UnsupportedCapabilityError('isolated sessions', operation);
+    }
+
+    await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
+    const [objectDirectory, objectFormat, shallow] = (
+      await this.execute({
+        args: [
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-path',
+          'objects',
+          '--show-object-format',
+          '--is-shallow-repository',
+        ],
+      })
+    ).split('\n');
+    if (objectFormat !== 'sha1') {
+      throw new UnsupportedCapabilityError(`merge-tree sessions in ${objectFormat} repositories`, operation, {
+        objectFormat,
+      });
+    }
+    // The private git directory has no `shallow` file and no remotes: git
+    // would read a shallow or partial clone's objects as if they were complete.
+    if (shallow === 'true') {
+      throw new UnsupportedCapabilityError('merge-tree sessions in shallow clones', operation, {
+        shallow: true,
+      });
+    }
+    if (await this._isPartialClone()) {
+      throw new UnsupportedCapabilityError('merge-tree sessions in partial clones', operation, {
+        partialClone: true,
+      });
+    }
+
+    const args = [
+      `--attr-source=${source}`,
+      'merge-tree',
+      '--write-tree',
+      '--stdin',
+      '-z',
+      '--name-only',
+      '--no-messages',
+      ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
+    ];
+    this.sanitizer.sanitize(args);
+    const directory = await IsolatedGitDirectory.create();
+    return new GitMergeTreeSession({
+      open: async () =>
+        await this._openSession({
+          args,
+          maxStderrBytes,
+          timeout,
+          isolation: { gitDir: directory.path, objectDirectory },
+        }),
+      release: async () => await directory.dispose(),
+    });
+  }
+
+  /**
+   * Refuses a git older than `minimum`, read from `git --version`.
+   * @param {[number, number]} minimum - Major and minor version.
+   * @param {string} capability
+   * @param {string} operation
+   * @private
+   */
+  async _requireGitVersion([major, minor], capability, operation) {
+    const reported = await this.execute({ args: ['--version'] });
+    const match = /^git version (\d+)\.(\d+)/u.exec(reported);
+    const version = match ? [Number(match[1]), Number(match[2])] : null;
+    if (version === null || version[0] < major || (version[0] === major && version[1] < minor)) {
+      throw new UnsupportedCapabilityError(`${capability} (git ${major}.${minor} or later)`, operation, {
+        gitVersion: reported,
+      });
+    }
+  }
+
+  /**
+   * Whether the repository is a partial clone: `extensions.partialClone` is set
+   * or a remote is a promisor, as git's own `repo_has_promisor_remote()` reads it.
+   * @returns {Promise<boolean>}
+   * @private
+   */
+  async _isPartialClone() {
+    const extension = await this.executeWithStatus({ args: ['config', '--get', 'extensions.partialClone'] });
+    if (extension.status === 0 && extension.stdout !== '') {
+      return true;
+    }
+    const promisors = await this.executeWithStatus({
+      args: ['config', '--type=bool', '--get-regexp', '^remote\\..*\\.promisor$'],
+    });
+    return (
+      promisors.status === 0 &&
+      promisors.stdout.split('\n').some((line) => line.trim().endsWith(' true'))
+    );
   }
 
   /**

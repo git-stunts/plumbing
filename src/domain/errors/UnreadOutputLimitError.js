@@ -1,0 +1,22 @@
+import GitPlumbingError from './GitPlumbingError.js';
+
+/**
+ * Raised on a command's output stream when more output arrived while nobody
+ * was reading it than the runner keeps for a later reader. The rest of the
+ * output is discarded so the command can still finish.
+ */
+export default class UnreadOutputLimitError extends GitPlumbingError {
+  /**
+   * @param {number} maxUnreadBytes
+   * @param {string} operation
+   * @param {Object} [details]
+   */
+  constructor(maxUnreadBytes, operation, details = {}) {
+    super(
+      `Command output exceeded ${maxUnreadBytes} unread bytes before anyone read it`,
+      operation,
+      { ...details, code: 'UNREAD_OUTPUT_LIMIT_EXCEEDED', maxUnreadBytes }
+    );
+    this.name = 'UnreadOutputLimitError';
+  }
+}

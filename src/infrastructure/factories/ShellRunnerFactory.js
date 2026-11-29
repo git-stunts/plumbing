@@ -44,9 +44,17 @@ export default class ShellRunnerFactory {
    */
   static createPorts(options = {}) {
     const runner = this._createRunner(options);
+    let sessionRunner;
+    if (typeof runner.open === 'function') {
+      sessionRunner = runner.open.bind(runner);
+      // Capabilities a runner class declares travel with its session port.
+      Object.defineProperty(sessionRunner, 'capabilities', {
+        value: Object.freeze([...(runner.constructor.capabilities ?? [])]),
+      });
+    }
     return Object.freeze({
       runner: runner.run.bind(runner),
-      sessionRunner: typeof runner.open === 'function' ? runner.open.bind(runner) : undefined
+      sessionRunner
     });
   }
 

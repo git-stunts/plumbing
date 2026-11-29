@@ -8,7 +8,9 @@ import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 import EnvironmentPolicy from '../../../domain/services/EnvironmentPolicy.js';
 import BoundedTextCollector from '../../BoundedTextCollector.js';
 import FailedSessionRunnerResult from '../../FailedSessionRunnerResult.js';
+import { SESSION_ISOLATION } from '../../../ports/CommandSessionRunnerPort.js';
 import ProcessDeadline from '../../ProcessDeadline.js';
+import ProcessGroup from '../../ProcessGroup.js';
 import StoppableWebStream from '../../StoppableWebStream.js';
 
 /**
@@ -21,26 +23,21 @@ const PROCESS_GROUPS = globalThis.process?.platform !== 'win32';
  * Executes shell commands using Bun.spawn and always returns a stream.
  */
 export default class BunShellRunner {
+  /** Session options this runner honours beyond the base contract. */
+  static capabilities = Object.freeze([SESSION_ISOLATION]);
+
   /**
-   * Signals the child's whole process group, falling back to the child alone.
    * @param {import('bun').Subprocess} child
-   * @param {string} signal
+   * @returns {ProcessGroup}
    * @private
    */
-  static _signalGroup(child, signal) {
-    if (PROCESS_GROUPS && Number.isInteger(child.pid)) {
-      try {
-        globalThis.process.kill(-child.pid, signal);
-        return;
-      } catch {
-        // The group has already gone; signal the leader as before.
-      }
-    }
-    try {
-      child.kill(signal);
-    } catch {
-      // The process may already be complete.
-    }
+  static _group(child) {
+    return new ProcessGroup({
+      pid: child.pid,
+      grouped: PROCESS_GROUPS,
+      signalProcess: (pid, signal) => globalThis.process.kill(pid, signal),
+      signalLeader: (signal) => child.kill(signal),
+    });
   }
 
   /**
@@ -54,6 +51,30 @@ export default class BunShellRunner {
       (code) => ({ code, signal: child.signalCode ?? null }),
       (error) => ({ code: 1, signal: null, error })
     );
+  }
+
+  /**
+   * Writes the input, if any, and closes stdin. A child that exits without
+   * reading its input closes the pipe; its exit status, not an unhandled
+   * EPIPE, is the result.
+   * @param {import('bun').Subprocess} child
+   * @param {string|Uint8Array} [input]
+   * @private
+   */
+  static _endInput(child, input) {
+    const ignore = (result) => {
+      if (typeof result?.catch === 'function') {
+        result.catch(() => {});
+      }
+    };
+    try {
+      if (input) {
+        ignore(child.stdin.write(input));
+      }
+      ignore(child.stdin.end());
+    } catch {
+      // Input may already be closed after an early process exit.
+    }
   }
 
   /**
@@ -79,47 +100,48 @@ export default class BunShellRunner {
    * Opens a long-lived duplex command session.
    * @type {import('../../../ports/CommandSessionRunnerPort.js').CommandSessionRunner}
    */
-  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides }) {
+  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides, isolation }) {
     const baseEnv = EnvironmentPolicy.filter(globalThis.process?.env || {});
-    const env = envOverrides
+    const callerEnv = envOverrides
       ? { ...baseEnv, ...EnvironmentPolicy.filterOverrides(envOverrides) }
       : baseEnv;
+    const env = isolation ? EnvironmentPolicy.isolate(callerEnv, isolation) : callerEnv;
     let child;
     try {
       child = BunShellRunner._spawn(command, args, cwd, env);
     } catch (error) {
       return new FailedSessionRunnerResult(error);
     }
+    const group = BunShellRunner._group(child);
+    const exited = BunShellRunner._exited(child);
     const stdout = new StoppableWebStream(child.stdout);
     const stderr = new StoppableWebStream(child.stderr);
     const stderrPromise = new BoundedTextCollector(maxStderrBytes)
       .collect(stderr.stream)
       .catch((error) => `[stderr collection failed: ${error.message}]`);
     let terminated = false;
-    const closeStdin = () => {
-      try {
-        child.stdin.end();
-      } catch {
-        // Input may already be closed after an early process exit.
-      }
-    };
+    const closeStdin = () => BunShellRunner._endInput(child);
 
     const finished = ProcessDeadline.settle({
-      exited: BunShellRunner._exited(child),
+      exited,
       outputs: [stdout, stderr],
       timeout,
       onDeadline: () => {
         closeStdin();
-        BunShellRunner._signalGroup(child, 'SIGKILL');
+        group.signal('SIGKILL');
       },
-    }).then(async ({ code, signal, error, timedOut }) => ({
-      code: timedOut && code === 0 ? 1 : code,
-      ...(error === undefined ? {} : { error }),
-      signal,
-      stderr: await stderrPromise,
-      terminated,
-      timedOut,
-    }));
+    }).then(async ({ code, signal, error, timedOut }) => {
+      group.complete();
+      return {
+        code: timedOut && code === 0 ? 1 : code,
+        ...(error === undefined ? {} : { error }),
+        signal,
+        stderr: await stderrPromise,
+        terminated,
+        timedOut,
+        ...(group.signalError === undefined ? {} : { groupSignalError: group.signalError }),
+      };
+    });
 
     return SessionRunnerResultSchema.parse({
       stdoutStream: stdout.stream,
@@ -134,7 +156,11 @@ export default class BunShellRunner {
       terminate: () => {
         terminated = true;
         closeStdin();
-        BunShellRunner._signalGroup(child, 'SIGTERM');
+        group.signal('SIGTERM');
+        // Output nobody will read must not hold completion, and a helper that
+        // outlives the leader must not hold stderr open.
+        stdout.stop();
+        void exited.then(() => stderr.stop());
       },
     });
   }
@@ -151,13 +177,8 @@ export default class BunShellRunner {
       : baseEnv;
 
     const child = BunShellRunner._spawn(command, args, cwd, env);
-
-    if (input) {
-      child.stdin.write(input);
-      child.stdin.end();
-    } else {
-      child.stdin.end();
-    }
+    const group = BunShellRunner._group(child);
+    BunShellRunner._endInput(child, input);
 
     const stdout = new StoppableWebStream(child.stdout);
     const stderr = new StoppableWebStream(child.stderr);
@@ -169,14 +190,18 @@ export default class BunShellRunner {
       exited: BunShellRunner._exited(child),
       outputs: [stdout, stderr],
       timeout,
-      onDeadline: () => BunShellRunner._signalGroup(child, 'SIGKILL'),
-    }).then(async ({ code, signal, error, timedOut }) => ({
-      code: timedOut && code === 0 ? 1 : code,
-      ...(error === undefined ? {} : { error }),
-      signal,
-      stderr: await stderrPromise,
-      timedOut,
-    }));
+      onDeadline: () => group.signal('SIGKILL'),
+    }).then(async ({ code, signal, error, timedOut }) => {
+      group.complete();
+      return {
+        code: timedOut && code === 0 ? 1 : code,
+        ...(error === undefined ? {} : { error }),
+        signal,
+        stderr: await stderrPromise,
+        timedOut,
+        ...(group.signalError === undefined ? {} : { groupSignalError: group.signalError }),
+      };
+    });
 
     return RunnerResultSchema.parse({
       stdoutStream: stdout.stream,
