@@ -10,6 +10,7 @@ import GitSha from './src/domain/value-objects/GitSha.js';
 import GitRef from './src/domain/value-objects/GitRef.js';
 import GitSignature from './src/domain/value-objects/GitSignature.js';
 import CommandRetryPolicy from './src/domain/value-objects/CommandRetryPolicy.js';
+import GitMergeResult from './src/domain/value-objects/GitMergeResult.js';
 
 // Entities
 import GitBlob from './src/domain/entities/GitBlob.js';
@@ -36,6 +37,7 @@ import GitCatFileSession from './src/infrastructure/protocols/GitCatFileSession.
 import GitFastImportSession from './src/infrastructure/protocols/GitFastImportSession.js';
 import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js';
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
+import GitMergeTreeSession from './src/infrastructure/protocols/GitMergeTreeSession.js';
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -80,6 +82,8 @@ export {
   GitFastImportSession,
   GitMktreeSession,
   GitUpdateRefSession,
+  GitMergeTreeSession,
+  GitMergeResult,
   CommandRetryPolicy,
   GitRepositoryService,
 };
@@ -365,6 +369,19 @@ export default class GitPlumbing {
       timeout,
     });
     return new GitUpdateRefSession(session);
+  }
+
+  /**
+   * Opens a typed, batched `git merge-tree --write-tree --stdin` session.
+   * @param {Object} options
+   * @param {GitSha|string} options.attributesFrom - Commit whose committed .gitattributes apply.
+   * @param {boolean} [options.allowUnrelatedHistories=false]
+   * @param {number} [options.maxStderrBytes]
+   * @param {number} [options.timeout]
+   * @returns {Promise<GitMergeTreeSession>}
+   */
+  async openMergeTreeSession(_options = {}) {
+    throw new Error('not implemented');
   }
 
   /**

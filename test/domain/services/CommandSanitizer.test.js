@@ -152,6 +152,28 @@ describe('CommandSanitizer', () => {
       });
     });
 
+    describe('merge-tree command', () => {
+      it('allows only the flags the merge-tree session uses', () => {
+        expect(() => sanitizer.sanitize([
+          '--attr-source=0123456789abcdef0123456789abcdef01234567',
+          'merge-tree',
+          '--write-tree',
+          '--stdin',
+          '-z',
+          '--name-only',
+          '--no-messages',
+          '--allow-unrelated-histories'
+        ])).not.toThrow();
+      });
+
+      it('rejects merge-tree flags the session does not use', () => {
+        expect(() => sanitizer.sanitize(['merge-tree', '--write-tree', '-X', 'ours', 'a', 'b']))
+          .toThrow(ProhibitedFlagError);
+        expect(() => sanitizer.sanitize(['merge-tree', '--write-tree', '--merge-base=HEAD', 'a', 'b']))
+          .toThrow(ProhibitedFlagError);
+      });
+    });
+
     describe('other commands have no additional restrictions', () => {
       it('allows any flags for rev-parse', () => {
         expect(() => sanitizer.sanitize(['rev-parse', '--show-toplevel'])).not.toThrow();
