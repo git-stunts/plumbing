@@ -33,7 +33,8 @@ command or session completes and what a timeout reports.
 - **Completion never waits on output nobody reads**: Both output pipes are
   drained continuously. While nobody reads stdout, the runner keeps up to
   10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; a reader that reads
-  sets the pace itself, with 64 KiB of read-ahead. A terminated session whose
+  sets the pace itself, with a bounded read-ahead whose size depends on the
+  runtime. A terminated session whose
   output was never read, a Bun session that exits with output unread, and a
   `run()` whose caller awaits `exitPromise` before reading no longer hang or
   wait for the deadline. `terminate()` releases stdout at once and stderr once

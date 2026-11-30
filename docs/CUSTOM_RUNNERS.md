@@ -66,8 +66,8 @@ The built-in runners keep to these rules:
   keeps up to 10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; past that
   the stream fails with `UnreadOutputLimitError`
   (`UNREAD_OUTPUT_LIMIT_EXCEEDED`) and the rest is discarded, so the command
-  still finishes. A reader that is reading sets the pace, with 64 KiB of
-  read-ahead, as a pipe would. Awaiting `exitPromise` before reading is safe
+  still finishes. A reader that is reading sets the pace, as a pipe would,
+  with a bounded read-ahead whose size depends on the runtime. Awaiting `exitPromise` before reading is safe
   for outputs up to the bound; for larger outputs, read the stream to its end
   (or destroy it) first, as `GitStream.collect()` does.
 - **The parent.** Because each command leads its own group, a terminal's
