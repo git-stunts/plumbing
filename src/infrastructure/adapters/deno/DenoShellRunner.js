@@ -142,6 +142,10 @@ export default class DenoShellRunner {
       write: async (bytes) => await writer.write(bytes),
       closeInput: async () => await closeInput(),
       terminate: () => {
+        // Terminating twice is terminating once.
+        if (terminated) {
+          return;
+        }
         terminated = true;
         void closeInput(true).catch(() => {});
         group.signal('SIGTERM');

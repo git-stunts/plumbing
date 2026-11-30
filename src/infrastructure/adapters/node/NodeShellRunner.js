@@ -187,6 +187,10 @@ export default class NodeShellRunner {
         });
       },
       terminate: () => {
+        // Terminating twice is terminating once.
+        if (terminated) {
+          return;
+        }
         terminated = true;
         child.stdin.destroy();
         group.signal('SIGTERM');

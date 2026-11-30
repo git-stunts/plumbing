@@ -173,6 +173,10 @@ export default class BunShellRunner {
         }
       },
       terminate: () => {
+        // Terminating twice is terminating once.
+        if (terminated) {
+          return;
+        }
         terminated = true;
         closeStdin();
         group.signal('SIGTERM');

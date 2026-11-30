@@ -50,6 +50,9 @@ export default class StoppableNodeStream {
     source.on('data', (chunk) => this._accept(chunk));
     source.once('end', () => this._endView());
     source.once('error', (error) => this._failView(error));
+    // A source destroyed without 'end' or 'error' still ends the view, so a
+    // reader is never left waiting on a pipe that has gone.
+    source.once('close', () => this._endView());
     this.stream.once('close', () => {
       if (!this._viewEnded) {
         // The reader abandoned the view.
