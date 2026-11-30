@@ -98,10 +98,22 @@ export default class LiveResourceRegistry {
 
   /** @private */
   _onSignal(signal) {
-    this._releaseAll(signal);
-    // Another handler means the application chose what this signal does; the
-    // signal it already received is the one it handles.
-    if (!this._host.othersListen(signal)) {
+    // Forward the signal to every live group, and keep them registered: a group
+    // that survives it (one that ignores SIGINT, say) is still tracked, so a
+    // later signal or the parent's exit still reaches it.
+    for (const resource of [...this._resources]) {
+      try {
+        resource.release(signal);
+      } catch {
+        // One resource that cannot be signalled must not keep the others alive.
+      }
+    }
+    // The listener is installed first (prependListener), so an application's
+    // own listener, even one added with once(), is still registered here.
+    // Another listener means the application chose what this signal does.
+    if (!this._host.othersListen(signal, this._signalHandlers.get(signal))) {
+      this._resources.clear();
+      this._unlisten();
       this._host.raise(signal);
     }
   }

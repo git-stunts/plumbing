@@ -27,6 +27,9 @@ export const DEFAULT_READ_AHEAD_BYTES = 64 * 1024;
  *
  * `drained` settles when the pipe has ended or been released.
  */
+/** How often a parked pump checks whether its reader let go of the view. */
+const LOCK_RECHECK_MS = 50;
+
 export default class StoppableWebStream {
   /**
    * @param {ReadableStream<Uint8Array>} source
@@ -87,8 +90,22 @@ export default class StoppableWebStream {
     try {
       while (!this._released) {
         if (!this._viewEnded && this.stream.locked && this._controller.desiredSize <= 0) {
+          // A reader pulls to wake this. A reader that releases its lock instead
+          // (a for-await loop that breaks) sends no event, so the lock is also
+          // rechecked while parked: once nobody holds the view, the pipe is
+          // drained into the bounded buffer again and git cannot block on it.
           await new Promise((resolve) => {
-            this._wake = resolve;
+            const recheck = setInterval(() => {
+              if (!this.stream.locked || this._released || this._viewEnded) {
+                clearInterval(recheck);
+                resolve();
+              }
+            }, LOCK_RECHECK_MS);
+            const settle = resolve;
+            this._wake = () => {
+              clearInterval(recheck);
+              settle();
+            };
           });
           continue;
         }

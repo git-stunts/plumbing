@@ -45,7 +45,11 @@ export default class StoppableNodeStream {
         resolve();
         return;
       }
+      // Settle on the source's end as well as its close: a stream created with
+      // emitClose: false ends without ever emitting 'close'.
       source.once('close', resolve);
+      source.once('end', resolve);
+      source.once('error', resolve);
     });
     source.on('data', (chunk) => this._accept(chunk));
     source.once('end', () => this._endView());

@@ -22,14 +22,17 @@ command or session completes and what a timeout reports.
 - **Git does not outlive its parent**: Because each command leads its own
   group, a terminal's Ctrl-C no longer reaches it directly. While any command
   or session runs, plumbing listens for `SIGINT`, `SIGTERM` and `SIGHUP`
-  (`Deno.addSignalListener` on Deno): it sends the same signal to every live
-  group, removes its listeners, and raises the signal again on the current
-  process, so the process ends as it would have without plumbing. If the
-  application has its own listener for that signal, plumbing does not raise
-  it again on Node and Bun; Deno cannot tell, so an application listener sees
-  the signal twice. On process exit (`unload` on Deno) plumbing sends
-  `SIGTERM` to every live group synchronously. The listeners are removed when
-  the last command completes.
+  (`Deno.addSignalListener` on Deno), first among the process's listeners. It
+  sends the same signal to every live group, and the groups stay tracked, so a
+  group that survives that signal still receives a later one. With no other
+  listener for the signal, plumbing then removes its listeners and raises the
+  signal again on the current process, so the process ends as it would have
+  without plumbing. If the application has its own listener, `once()` ones
+  included, plumbing does not raise it again on Node and Bun; Deno cannot tell
+  (git-stunts/plumbing#35), so an application listener sees the signal twice.
+  On process exit (`unload` on Deno) plumbing sends `SIGTERM` to every live
+  group synchronously; a helper that ignores `SIGTERM` can keep running. The
+  listeners are removed when the last command completes.
 - **Completion never waits on output nobody reads**: Both output pipes are
   drained continuously. While nobody reads stdout, the runner keeps up to
   10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; a reader that reads
