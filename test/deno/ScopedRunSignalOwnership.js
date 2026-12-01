@@ -8,6 +8,12 @@
 // itself must keep running rather than be exited by plumbing.
 import { fileURLToPath } from 'node:url';
 
+/**
+ * How long a child may outlive a SIGINT that should end it before the test
+ * treats it as having survived. Only a failing run waits this long.
+ */
+const SURVIVAL_BOUND_MS = 30_000;
+
 const support = (name) => fileURLToPath(new URL(`../support/${name}`, import.meta.url));
 
 /** Starts the fixture, waits for its "ready" line, sends it SIGINT, and returns its exit code and report. */
@@ -77,17 +83,23 @@ describe('Deno after the application removes its listener with a function saved 
     }).spawn();
     const decoder = new TextDecoder();
     let text = '';
-    let signalled = false;
+    let watchdog;
     for await (const bytes of child.stdout) {
       text += decoder.decode(bytes, { stream: true });
-      if (!signalled && text.includes('ready\n')) {
-        signalled = true;
+      if (watchdog === undefined && text.includes('ready\n')) {
         child.kill('SIGINT');
-        // A child already ended by the signal may have closed its end first.
-        await child.stdin.close().catch(() => {});
+        // Deno carries out a signal's default action on its own signal thread,
+        // so the child can still read its input for a moment after the signal.
+        // Closing the input at once raced that action under load and let the
+        // child report itself alive (git-stunts/plumbing#36 follow-up). The
+        // input is closed only if the child has not ended long after the
+        // signal, so a child that survives it still ends and fails the test.
+        watchdog = setTimeout(() => child.stdin.close().catch(() => {}), SURVIVAL_BOUND_MS);
       }
     }
     const status = await child.status;
+    clearTimeout(watchdog);
+    await child.stdin.close().catch(() => {});
 
     expect(text.split('\n').filter(Boolean)).toEqual(['ready']);
     expect(status.code).toBe(130);
