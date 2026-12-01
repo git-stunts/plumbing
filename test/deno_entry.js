@@ -12,6 +12,7 @@ import './GitCommitFlow.test.js';
 import './GitRef.test.js';
 import './GitSha.test.js';
 import './PruneInspection.test.js';
+import './GeometricRepack.test.js';
 import './RepositoryFormatting.test.js';
 import './ShellRunner.test.js';
 import './ChangedFiles.test.js';

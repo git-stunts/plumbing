@@ -57,6 +57,13 @@ command or session completes and what a timeout reports.
 - Session runners accept an optional `isolation` option and declare it through
   `sessionRunner.capabilities`; `ByteReader.readUntil()` reads NUL-terminated
   fields.
+- **Geometric Repack**: The command sanitizer now accepts exactly one `repack`
+  form, `repack --geometric=2 -d`, with the two flags in either order. It
+  refuses every other form: positional arguments, `--`, global options before
+  the command, other flags such as `-a`, `-A`, `--cruft`, or
+  `--unpack-unreachable`, other geometric factors, and repeated flags.
+  `repack` is in the static allowlist, so callers do not need
+  `CommandSanitizer.allow()` (git-stunts/plumbing#26).
 
 ### Fixed
 
