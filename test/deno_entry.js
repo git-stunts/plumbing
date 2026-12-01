@@ -7,6 +7,7 @@ import './Changelog.test.js';
 import './EnvironmentOverrideSecurity.test.js';
 import './GitProtocolSessions.test.js';
 import './GitMktreeTransport.test.js';
+import './GitMergeTreeSession.test.js';
 import './GitCommitFlow.test.js';
 import './GitRef.test.js';
 import './GitSha.test.js';

@@ -96,6 +96,39 @@ export default class EnvironmentPolicy {
   }
 
   /**
+   * The environment of a session that runs with no user configuration.
+   *
+   * Applied by a session runner after every other variable, so neither the
+   * inherited environment nor a caller can undo it. Git reads no global or
+   * system configuration and no system attributes, and uses `gitDir` (a
+   * plumbing-owned directory holding the only configuration git reads) in
+   * place of the repository's own, so the repository's `info/attributes` and
+   * local configuration are not read either. Objects still come from, and go
+   * to, the repository's `objectDirectory`.
+   *
+   * @param {Object} env - The environment the runner would otherwise use.
+   * @param {{gitDir: string, objectDirectory: string}} isolation
+   * @returns {Object}
+   */
+  static isolate(env, { gitDir, objectDirectory }) {
+    const isolated = { ...env };
+    delete isolated.XDG_CONFIG_HOME;
+    return {
+      ...isolated,
+      GIT_DIR: gitDir,
+      GIT_OBJECT_DIRECTORY: objectDirectory,
+      GIT_CONFIG_GLOBAL: EnvironmentPolicy.NULL_DEVICE,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_ATTR_NOSYSTEM: '1',
+    };
+  }
+
+  /**
+   * The path git reads as an empty file on every platform it supports.
+   */
+  static NULL_DEVICE = '/dev/null';
+
+  /**
    * Filters caller-provided per-command environment overrides.
    *
    * A runner may inherit executable and configuration-discovery paths from its

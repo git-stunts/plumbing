@@ -137,6 +137,72 @@ poisons the session.
 `noDeref` is explicit; on the minimum supported Git, consumers must retain any
 separate symbolic-ref safety check they require.
 
+### Batched Merge Answers
+
+`openMergeTreeSession()` answers many "do these two commits merge cleanly?"
+questions in batches: each `mergeMany()` call runs one
+`git merge-tree --write-tree --stdin` process for its whole batch, and the
+answer depends on the repository, not on whoever runs it:
+
+```javascript
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-repo' });
+const merges = await plumbing.openMergeTreeSession({ attributesFrom: mergeBaseSha });
+
+try {
+  const results = await merges.mergeMany([
+    { ours: a, theirs: b },
+    { ours: a, theirs: c },
+  ]);
+  for (const result of results) {
+    // { kind: 'clean', tree } or { kind: 'conflicted', tree, paths }
+  }
+} finally {
+  await merges.close();
+}
+```
+
+Plumbing runs the session with no user configuration: no global or system
+configuration, no system attributes, `core.attributesFile` pinned to
+`/dev/null`, and a plumbing-owned git directory in place of the repository's,
+so neither the clone's `.git/config` (merge drivers, `merge.*`) nor its
+`info/attributes` reaches a merge. Objects are still read from, and result trees
+written to, the repository's object store. The committed `.gitattributes` at
+`attributesFrom` (a commit, usually the merge base) do apply, through
+`--attr-source`; a caller with several merge bases opens one session for each.
+
+A conflicted merge lists its paths, which may be none: a directory-rename split
+is `conflicted` with empty `paths`. `paths` are UTF-8 text and `pathBytes` the
+exact bytes. git cannot answer unrelated histories (unless the session is opened
+with `allowUnrelatedHistories: true`) or a missing commit; it stops, and the
+call fails with `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`; the next
+call starts a new process. `timeout` is the deadline of each call's process,
+which then fails with `SESSION_TIMED_OUT`. `terminate()` rejects the running
+call and every queued call with `SessionTerminatedError`
+(`SESSION_TERMINATED`), and no queued call starts git. A failure plumbing
+raises itself keeps its own code whatever git wrote to stderr:
+`OUTPUT_LIMIT_EXCEEDED` for answers past `maxBytes`, `GIT_PROTOCOL_ERROR` for
+a malformed answer. A process is not kept open between calls because git
+before 2.49 holds its `--stdin` answers until its input closes. `mergeMany()`
+takes up to 4,096 pairs and retains at most `maxBytes` of answers (10 MiB by
+default).
+
+The session needs git 2.43 or later, read from `git --version`.
+`merge-tree --stdin` arrived in git 2.39 and the global `--attr-source` option
+in git 2.41, but git 2.41 and 2.42 crash when the two are combined; git 2.43.0
+carries the fix (git commit e95bafc52f). It also needs a SHA-1 repository that
+is neither a shallow clone nor a partial clone (a promisor remote or
+`extensions.partialClone`), because the plumbing-owned git directory has no
+`shallow` file and no remotes, and a session runner that declares the
+`isolation` capability. Anything else is an `UnsupportedCapabilityError` at
+open, never a silent fall back to the user's attributes.
+
+Because the repository's own git directory is not read, replace refs
+(`refs/replace/`) and `info/grafts` are ignored: a merge sees the commits as
+written. `core.sharedRepository` is not honoured either, so result trees are
+written with the default permissions of the process's umask. The plumbing-owned
+directory is removed on `close()`, and also when the process exits or is ended
+by SIGINT, SIGTERM or SIGHUP with a session still open.
+
 Sessions have no implicit timeout. Their owner must call `close()` for orderly
 completion or `terminate()`/`abort()` when abandoning work. Plumbing owns the
 process and Git protocol mechanics only; callers such as `@git-stunts/git-cas`

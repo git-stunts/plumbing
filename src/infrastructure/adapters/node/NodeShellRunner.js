@@ -9,6 +9,7 @@ import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 import EnvironmentPolicy from '../../../domain/services/EnvironmentPolicy.js';
 import BoundedTextCollector from '../../BoundedTextCollector.js';
 import FailedSessionRunnerResult from '../../FailedSessionRunnerResult.js';
+import { SESSION_ISOLATION } from '../../../ports/CommandSessionRunnerPort.js';
 import ProcessDeadline from '../../ProcessDeadline.js';
 import ProcessGroup from '../../ProcessGroup.js';
 import StoppableNodeStream from './StoppableNodeStream.js';
@@ -23,6 +24,9 @@ const PROCESS_GROUPS = globalThis.process?.platform !== 'win32';
  * Executes shell commands using Node.js spawn and always returns a stream.
  */
 export default class NodeShellRunner {
+  /** Session options this runner honours beyond the base contract. */
+  static capabilities = Object.freeze([SESSION_ISOLATION]);
+
   /**
    * @param {Object} [host] Node process boundary.
    * @param {typeof spawn} [host.spawnProcess]
@@ -81,8 +85,9 @@ export default class NodeShellRunner {
    * Opens a long-lived duplex command session.
    * @type {import('../../../ports/CommandSessionRunnerPort.js').CommandSessionRunner}
    */
-  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides }) {
-    const env = NodeShellRunner._env(envOverrides);
+  async open({ command, args, cwd, timeout, maxStderrBytes, env: envOverrides, isolation }) {
+    const callerEnv = NodeShellRunner._env(envOverrides);
+    const env = isolation ? EnvironmentPolicy.isolate(callerEnv, isolation) : callerEnv;
     let child;
     try {
       child = this._spawn(command, args, { cwd, env, detached: PROCESS_GROUPS });

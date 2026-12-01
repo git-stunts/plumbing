@@ -10,6 +10,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The next release is 4.0.0: the entries marked **BREAKING** change how a
 command or session completes and what a timeout reports.
 
+### Added
+
+- **Batched, isolated merge answers**: `openMergeTreeSession({ attributesFrom })`
+  answers each `mergeMany()` batch with one
+  `git merge-tree --write-tree --stdin -z --name-only` process and returns
+  typed `GitMergeResult` values (`clean` with a tree,
+  `conflicted` with a tree and its paths, possibly none). Plumbing runs it with
+  no user configuration: no global or system configuration or attributes,
+  `core.attributesFile=/dev/null`, and a plumbing-owned git directory in place
+  of the repository's, so the clone's configuration and `info/attributes` do
+  not reach a merge, while the committed `.gitattributes` at `attributesFrom`
+  do (`--attr-source`). Replace refs and `info/grafts` are therefore ignored,
+  and `core.sharedRepository` is not honoured. It needs git 2.43 or later
+  (`merge-tree --stdin` arrived in 2.39 and `--attr-source` in 2.41, but 2.41
+  and 2.42 crash on the two together; git commit e95bafc52f). An older git, a
+  SHA-256 repository, a shallow clone, a partial clone, or a session runner
+  without the new `isolation` capability is an `UnsupportedCapabilityError` at
+  open (git-stunts/plumbing#27).
+- `terminate()` on a merge-tree session rejects the running and every queued
+  call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
+  plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps
+  its code when git also wrote to stderr; git dying of a signal is
+  `MERGE_TREE_FAILED`.
+- The plumbing-owned git directory is held in the live-resource registry, so
+  it is removed when the process exits or is signalled with a session open.
+- `CommandSanitizer` allows `merge-tree` with the session's flags only.
+- Session runners accept an optional `isolation` option and declare it through
+  `sessionRunner.capabilities`; `ByteReader.readUntil()` reads NUL-terminated
+  fields.
+
 ### Fixed
 
 - **Deadlines stop the whole process group**: The Node, Bun, and Deno runners
@@ -81,6 +111,11 @@ command or session completes and what a timeout reports.
   deadline and `terminate()` reports it.
 - On Windows there are no process groups: the runners signal git alone, as
   before, and helpers git started are not stopped.
+- The Node test image is `node:20-trixie-slim` (git 2.47.3), like the Bun and
+  Deno images; `node:20-slim` installed git 2.39.5.
+- The tests that start a support script build its path with `fileURLToPath`,
+  so they pass in a checkout whose path contains a space or other
+  percent-encoded character.
 
 ## [3.3.3] - 2026-11-01
 

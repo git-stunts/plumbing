@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import ShellRunner from '../ShellRunner.js';
 
 // Medium: real child processes on one machine, no network.
@@ -294,7 +295,7 @@ function runtimeCommand(script, args) {
  * plumbing and prints the stand-in's pid.
  */
 async function startParent(mode) {
-  const script = new URL('./support/group-parent.js', import.meta.url).pathname;
+  const script = fileURLToPath(new URL('./support/group-parent.js', import.meta.url));
   const [command, args] = runtimeCommand(script, [mode]);
   const parent = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'] });
   const exited = new Promise((resolve) => {

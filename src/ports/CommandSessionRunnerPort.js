@@ -8,6 +8,13 @@
  */
 
 /**
+ * The capability a session runner declares, in `sessionRunner.capabilities`,
+ * when it applies `options.isolation` (see `EnvironmentPolicy.isolate`).
+ * Plumbing opens an isolated session only on a runner that declares it.
+ */
+export const SESSION_ISOLATION = 'isolation';
+
+/**
  * @callback CommandSessionRunner
  * @param {SessionRunnerOptions} options
  * @returns {Promise<SessionRunnerResult>}
