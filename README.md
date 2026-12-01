@@ -144,21 +144,28 @@ git names objects with 40 hex digits in a SHA-1 repository and 64 in a
 SHA-256 one (`git init --object-format=sha256`). `GitSha` holds either, and
 reports which from its length; every value built on it (`GitCommit`,
 `GitTree`, `GitTreeEntry`, `GitBlob`, `GitChangedFile`, `GitMergeResult`)
-holds either:
+holds either, and a `GitCommit` or `GitTree` naming ids of both formats is a
+`ValidationError`:
 
 ```javascript
 const sha = GitSha.from(commitId);
 sha.format; // 'sha1' or 'sha256'
 GitSha.emptyTree('sha256'); // 6ef19b41…decc5321
+GitTree.empty('sha256'); // the empty tree of that format
 ```
 
-`changedFiles()` and `openMergeTreeSession()` read the repository's format
-once (`git rev-parse --show-object-format`) and refuse an id of the other
-format with an `InvalidArgumentError` that names both formats, before git sees
-it; ids of two formats in one call are refused before any git runs.
-`GitSha.EMPTY_TREE`, `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH` and
-`plumbing.emptyTree` stay SHA-1 for compatibility; use
-`GitSha.emptyTree(format)` where the repository may be SHA-256. Repositories
+`changedFiles()`, `openMergeTreeSession()` (and each `mergeMany()` pair),
+`updateRef()`, `writeTree()` and `writeCommit()` refuse an id of the other
+format than the repository's with an `InvalidArgumentError` that names both
+formats, before the git that would receive it runs; ids of two formats in one
+call are refused before any git runs. In a SHA-256 repository a 40-digit id is
+therefore refused, never expanded as an abbreviation. The repository's format
+(`git rev-parse --show-object-format`) is read once per `GitPlumbing` and
+remembered, so a call after the first runs no extra git.
+`GitSha.EMPTY_TREE`, `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH`,
+`plumbing.emptyTree` and `GitTree.empty()` without a format stay SHA-1 for
+compatibility; use `GitSha.emptyTree(format)` or `GitTree.empty(format)` where
+the repository may be SHA-256. Repositories
 with `compatObjectFormat` (both kinds of id at once) are not supported.
 
 ### Persistent Git Protocol Sessions

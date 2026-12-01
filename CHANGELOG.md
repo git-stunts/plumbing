@@ -63,6 +63,19 @@ command or session completes and what a timeout reports.
   `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH` and `plumbing.emptyTree` stay
   SHA-1. Repositories with `compatObjectFormat` are not supported
   (git-stunts/plumbing#34).
+- **One object format per call and per value**: `updateRef()`, `writeTree()`
+  and `writeCommit()` refuse an id of the other format than the repository's
+  with an `InvalidArgumentError` naming both formats, before the git that
+  would receive it runs: in a SHA-1 repository a 64-digit id no longer reaches
+  git, and in a SHA-256 repository `update-ref` no longer expands a 40-digit
+  id as an abbreviation. The repository's format is read once per
+  `GitPlumbing` and remembered; `changedFiles()` and `openMergeTreeSession()`
+  remember the format they read, so no call runs an extra git after the first.
+  `GitCommit` and `GitTree` refuse ids of two formats with a
+  `ValidationError`. `GitTree.empty(format)` names the empty tree of either
+  format; without a format it is the SHA-1 empty tree, as before. An object
+  format other than `sha1` or `sha256` is an `UnsupportedCapabilityError`
+  (git-stunts/plumbing#34).
 - `terminate()` on a merge-tree session rejects the running and every queued
   call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
   plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps
@@ -133,7 +146,11 @@ command or session completes and what a timeout reports.
   (`GitCommit`, `GitTree`, `GitTreeEntry`, `GitBlob`, `GitMergeResult`) and
   `GitChangedFile`. Code that assumed a `GitSha` is 40 digits should read its
   `format`. The message of an invalid id is now
-  `Invalid SHA-1 hash or SHA-256 hash: …` (git-stunts/plumbing#34).
+  `Invalid SHA-1 hash or SHA-256 hash: …`. A 64-digit id given to
+  `updateRef()`, `writeTree()` or `writeCommit()` in a SHA-1 repository is an
+  `InvalidArgumentError` where it was a `ValidationError`, and those calls
+  read the repository's format once per `GitPlumbing`
+  (git-stunts/plumbing#34).
 - **BREAKING**: A command or session is complete when it has exited and both
   of its pipes have ended, not at exit alone. A helper that outlives git and
   holds a pipe now makes the call time out at its deadline, with
