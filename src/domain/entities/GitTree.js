@@ -102,14 +102,14 @@ export default class GitTree {
   /**
    * Serializes the tree entries into the format expected by `git mktree`.
    * Format: <mode> <type> <sha>\t<path>
+   *
+   * The type is the one the mode names (`tree`, `commit` for a gitlink, or
+   * `blob`), since `git mktree` refuses a line whose type and mode disagree.
    * @returns {string}
    */
   toMktreeFormat() {
     return this._entries
-      .map(entry => {
-        const type = entry.isTree() ? 'tree' : 'blob';
-        return `${entry.mode} ${type} ${entry.sha}\t${entry.path}`;
-      })
+      .map(entry => `${entry.mode} ${entry.type()} ${entry.sha}\t${entry.path}`)
       .join('\n') + '\n';
   }
 

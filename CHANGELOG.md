@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gitlink entries in written trees**: `GitTree.toMktreeFormat()` takes each entry's type from its mode, so a mode-`160000` gitlink (a submodule commit) is written as `160000 commit <id>\t<path>`, not `blob`. `GitPersistenceService.writeTree()` can now write a tree that holds a submodule in SHA-1 and SHA-256 repositories; before, `git mktree` refused it with `object type (blob) doesn't match mode type (commit)`. Every other tree is written as before (git-stunts/plumbing#46).
+
 ## [4.0.0-rc.1] - 2026-12-01
 
 The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.
