@@ -4,6 +4,7 @@ import path from 'node:path';
 import GitPlumbing, { GitRepositoryService, ShellRunnerFactory } from '../index.js';
 import InvalidArgumentError from '../src/domain/errors/InvalidArgumentError.js';
 import UnsupportedCapabilityError from '../src/domain/errors/UnsupportedCapabilityError.js';
+import GitObjectFormat from '../src/domain/services/GitObjectFormat.js';
 
 // Medium: real git on a fresh bare repository per test; where a test says so,
 // one kind of object-format read is answered by a stand-in instead of git
@@ -11,8 +12,10 @@ import UnsupportedCapabilityError from '../src/domain/errors/UnsupportedCapabili
 //
 // Oracle: git-rev-parse(1). git 2.29 and later print the format as one
 // lowercase word, `sha1` or `sha256`. Only git before 2.29, which does not
-// know `--show-object-format`, prints the option back (or nothing), and only
-// that may be read as a SHA-1 repository. changedFiles() and merge-tree
+// know `--show-object-format`, prints the option back, and only that may be
+// read as a SHA-1 repository. No git prints nothing: an empty answer comes
+// from a custom runner, so it is refused like any other answer that is not a
+// format (git-stunts/plumbing#47). changedFiles() and merge-tree
 // sessions need git 2.41 and 2.43, so there no answer but `sha1` or `sha256`
 // is a format. Any other answer (another spelling, extra lines, an error on
 // stdout, a line shifted by a path holding a newline) is refused and never
@@ -27,6 +30,8 @@ const IDENTITY = {
   GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
 };
 const GARBLED = ['SHA256', 'Sha1', 'sha256\nwarning', 'fatal: x'];
+/** Answers with no format in them, which no git prints (git-stunts/plumbing#47). */
+const EMPTY = ['', '\n', '  '];
 
 /**
  * GitPlumbing over real git that records every git it runs. A read with
@@ -144,7 +149,7 @@ describe('object-format answers that are not a format', () => {
     await expectShortIdRefused(git, calls, commit);
   });
 
-  for (const answer of GARBLED) {
+  for (const answer of [...GARBLED, ...EMPTY]) {
     it(`refuses ${JSON.stringify(answer)} from the cached read, and reads again next time`, async () => {
       const { repoPath, writer } = await repository(['--object-format=sha256']);
       const commit = await commitIn(writer, 'one');
@@ -161,7 +166,24 @@ describe('object-format answers that are not a format', () => {
     });
   }
 
-  for (const answer of ['--show-object-format', '']) {
+  for (const answer of EMPTY) {
+    it(`refuses a 40-digit id after refusing ${JSON.stringify(answer)} from the cached read`, async () => {
+      const { repoPath, writer } = await repository(['--object-format=sha256']);
+      const commit = await commitIn(writer, 'one');
+      const { git, calls, reads } = plumbingAnswering(repoPath, { plain: (n) => (n === 1 ? answer : undefined) });
+
+      const failure = await failureOf(
+        new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit })
+      );
+      expect(failure).toBeInstanceOf(UnsupportedCapabilityError);
+      expect(failure.message).toMatch(/supports sha1 and sha256 repositories/u);
+
+      await expectShortIdRefused(git, calls, commit);
+      expect(reads.plain).toBe(2);
+    });
+  }
+
+  for (const answer of ['--show-object-format', '--show-object-format\n']) {
     it(`reads ${JSON.stringify(answer)} from the cached read as a SHA-1 repository, as git before 2.29 answers`, async () => {
       const { repoPath, writer } = await repository([]);
       const commit = await commitIn(writer, 'one');
@@ -173,6 +195,20 @@ describe('object-format answers that are not a format', () => {
 
       expect(reads.plain).toBe(1);
       expect(await writer.execute({ args: ['rev-parse', 'refs/heads/b'] })).toBe(commit);
+    });
+  }
+});
+
+describe('GitObjectFormat.parse', () => {
+  for (const answer of ['', '  \n', '\n']) {
+    it(`returns no known format for ${JSON.stringify(answer)}`, () => {
+      expect(GitObjectFormat.isKnown(GitObjectFormat.parse(answer))).toBe(false);
+    });
+  }
+
+  for (const answer of ['--show-object-format', '--show-object-format\n']) {
+    it(`reads ${JSON.stringify(answer)}, git before 2.29 echoing the option, as sha1`, () => {
+      expect(GitObjectFormat.parse(answer)).toBe('sha1');
     });
   }
 });

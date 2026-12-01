@@ -117,13 +117,14 @@ describe('reading the object format', () => {
       expect(ran(calls, 'update-ref')).toBe(1);
     });
 
-    it('reads an empty answer as a SHA-1 repository too', async () => {
+    it('refuses an empty answer, which no git prints, and moves no ref', async () => {
       const commit = await commitIn(writer, 'one');
-      const { git } = plumbingAnswering(repoPath, () => '');
+      const { git, calls } = plumbingAnswering(repoPath, () => '');
 
-      await new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit });
+      const failure = new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit });
 
-      expect(await writer.execute({ args: ['rev-parse', 'refs/heads/main'] })).toBe(commit);
+      await expect(failure).rejects.toBeInstanceOf(UnsupportedCapabilityError);
+      expect(ran(calls, 'update-ref')).toBe(0);
     });
   });
 
