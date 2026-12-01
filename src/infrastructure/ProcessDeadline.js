@@ -8,10 +8,17 @@
  * outlive it and hold a pipe open, and a caller reading that pipe would wait on
  * the helper rather than the deadline.
  *
+ * Every output's `drained` settles only after the last byte of that pipe has
+ * reached its view, so stderr collected from the view is complete when the
+ * result resolves, even when it arrives after the leader's exit
+ * (git-stunts/plumbing#9).
+ *
  * At the deadline the owner's `onDeadline` stops the whole process group, the
- * pipes are ended, and the result waits only for the leader's exit, which a
- * `SIGKILL` makes certain. A pipe held by any process, even one that left the
- * group, never holds the caller past the deadline.
+ * pipes are released, and the result waits for the leader's exit, which a
+ * `SIGKILL` makes certain, and for each released pipe to close. A pipe held by
+ * any process, even one that left the group, never holds the caller past the
+ * deadline, because releasing it closes our end. The result still reports
+ * the timeout.
  */
 export default class ProcessDeadline {
   /**
@@ -45,6 +52,10 @@ export default class ProcessDeadline {
     for (const output of outputs) {
       output.stop();
     }
-    return { ...(await exited), timedOut: true };
+    // Stopping releases each pipe, so it closes however long a helper holds
+    // its other end; waiting for that close is bounded, and leaves no pipe
+    // still closing when the timeout is reported (git-stunts/plumbing#9).
+    const [killed] = await Promise.all([exited, ...outputs.map((output) => output.drained)]);
+    return { ...killed, timedOut: true };
   }
 }
