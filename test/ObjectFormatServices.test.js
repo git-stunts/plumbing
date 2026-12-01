@@ -240,6 +240,117 @@ describe('object formats in the typed services', () => {
     });
   });
 
+  describe('a plumbing on a relative working directory', () => {
+    // Review of #37, C1: a plumbing on `.` (the default) runs git wherever the
+    // process is, so a format read in one repository says nothing about the
+    // next. The format a call checks against is the repository git runs in.
+    let original;
+
+    beforeEach(() => {
+      original = process.cwd();
+    });
+
+    afterEach(() => {
+      process.chdir(original);
+    });
+
+    it('checks ids against the repository the process is in now, not the one it read first', async () => {
+      const sha1 = await repository('sha1');
+      const sha256 = await repository('sha256');
+      const first = await commitIn(sha1.writer, 'one');
+      const second = await commitIn(sha256.writer, 'two');
+      const { git, calls } = recordingPlumbing('.');
+      const repo = new GitRepositoryService({ plumbing: git });
+
+      process.chdir(sha1.repoPath);
+      await repo.updateRef({ ref: 'refs/heads/main', newSha: first });
+      process.chdir(sha256.repoPath);
+      const failure = repo.updateRef({ ref: 'refs/heads/main', newSha: second.slice(0, 40) });
+
+      await expect(failure).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(failure).rejects.toThrow(BOTH_FORMATS);
+      expect(calls.filter((args) => args.includes('update-ref'))).toHaveLength(1);
+      expect(gitOutside(sha256.repoPath, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']).code).not.toBe(0);
+
+      await repo.updateRef({ ref: 'refs/heads/main', newSha: second });
+      expect(gitOutside(sha256.repoPath, ['rev-parse', 'refs/heads/main']).stdout).toBe(second);
+    });
+  });
+
+  describe('ids changed while the format is read', () => {
+    // Review of #37, C2: GitCommit and GitTreeEntry fields are plain
+    // properties. What git receives must be exactly what was checked, however
+    // the value changes while the format read is pending.
+
+    /** A recording plumbing whose object-format read waits for `release()`. */
+    function gatedPlumbing(repoPath) {
+      const ports = ShellRunnerFactory.createPorts();
+      const calls = [];
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      let reading;
+      const started = new Promise((resolve) => {
+        reading = resolve;
+      });
+      const runner = async (options) => {
+        calls.push(options.args);
+        if (options.args.includes('--show-object-format')) {
+          reading();
+          await gate;
+        }
+        return await ports.runner(options);
+      };
+      return { git: new GitPlumbing({ cwd: repoPath, runner }), calls, started, release };
+    }
+
+    it('writeCommit sends the tree and parents it checked', async () => {
+      const { repoPath, writer } = await repository('sha256');
+      const parent = await commitIn(writer, 'one');
+      const tree = await writer.execute({ args: ['mktree'], input: '' });
+      const { git, calls, started, release } = gatedPlumbing(repoPath);
+      const commit = new GitCommit({
+        sha: null,
+        treeSha: tree,
+        parents: [parent],
+        author: signature,
+        committer: signature,
+        message: 'm',
+      });
+
+      const written = new GitPersistenceService({ plumbing: git }).writeCommit(commit);
+      await started;
+      commit.treeSha = GitSha.from(tree.slice(0, 40));
+      commit.parents = [GitSha.from(parent.slice(0, 40))];
+      release();
+      const sha = await written;
+
+      const commitTree = calls.filter((args) => args.includes('commit-tree'));
+      expect(commitTree).toHaveLength(1);
+      expect(commitTree[0].filter((arg) => /^[0-9a-f]{40}$/u.test(arg))).toEqual([]);
+      expect(commitTree[0]).toEqual(expect.arrayContaining([tree, parent]));
+      const body = gitOutside(repoPath, ['cat-file', 'commit', sha.toString()]).stdout;
+      expect(body).toContain(`tree ${tree}\nparent ${parent}\n`);
+    });
+
+    it('writeTree sends the entries it checked', async () => {
+      const { repoPath, writer } = await repository('sha256');
+      const blob = await writer.execute({ args: ['hash-object', '-w', '--stdin'], input: 'content' });
+      const { git, started, release } = gatedPlumbing(repoPath);
+      const entry = new GitTreeEntry({ mode: '100644', sha: blob, path: 'f.txt' });
+      const tree = new GitTree(null, [entry]);
+
+      const written = new GitPersistenceService({ plumbing: git }).writeTree(tree);
+      await started;
+      entry.sha = GitSha.from(blob.slice(0, 40));
+      release();
+      const sha = await written;
+
+      expect(gitOutside(repoPath, ['ls-tree', sha.toString()]).stdout).toBe(`100644 blob ${blob}\tf.txt`);
+    });
+  });
+
   describe('failures named by their id', () => {
     it('reports a missing SHA-256 base by its full 64-digit id', async () => {
       const { writer, git } = await repository('sha256');
