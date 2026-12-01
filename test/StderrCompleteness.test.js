@@ -280,20 +280,31 @@ describe('short failing commands never lose stderr', () => {
   }
 
   it('keeps all of git stderr from concurrent failures', async () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'plumbing-stderr-'));
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'plumbing-stderr-'));
+    // The runner passes LANG and LC_* through; pin git's untranslated messages.
+    const env = { LC_ALL: 'C' };
+    const git = async (args) => {
+      const result = await ShellRunner.run({ command: 'git', args, cwd: repo, env });
+      await drain(result.stdoutStream);
+      return { completion: await result.exitPromise };
+    };
     try {
+      await git(['init', '--quiet']);
+      // A read that fails takes no lock, so every concurrent failure writes the
+      // same diagnostic; a guarded update-ref would race on its lock file and
+      // could legitimately report a different one.
+      const failing = ['show-ref', '--verify', 'refs/stunts/missing'];
+      // One failure alone is the baseline every concurrent failure must match.
+      const { completion: alone } = await git(failing);
+      expect(alone.code).not.toBe(0);
+      expect(alone.stderr).toContain('refs/stunts/missing');
+
       await runAll(async () => ({
-        result: await ShellRunner.run({
-          command: 'git',
-          args: ['rev-parse', '--verify', 'HEAD'],
-          cwd: outside,
-          // The runner passes LANG and LC_* through; the expected text is git's untranslated message.
-          env: { LC_ALL: 'C' },
-        }),
-        expected: 'fatal: not a git repository (or any of the parent directories): .git\n',
+        result: await ShellRunner.run({ command: 'git', args: failing, cwd: repo, env }),
+        expected: alone.stderr,
       }));
     } finally {
-      fs.rmSync(outside, { recursive: true, force: true });
+      fs.rmSync(repo, { recursive: true, force: true });
     }
   });
 
