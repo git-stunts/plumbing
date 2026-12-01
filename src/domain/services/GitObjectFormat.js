@@ -20,6 +20,15 @@ const FORMATS = new WeakMap();
 const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u;
 
 /**
+ * Whether a working directory is an absolute path.
+ * @param {unknown} cwd
+ * @returns {boolean}
+ */
+export function isAbsolutePath(cwd) {
+  return typeof cwd === 'string' && ABSOLUTE_PATH.test(cwd);
+}
+
+/**
  * Whether a plumbing always runs git in the same directory, so a format read
  * once holds for every later call: its `cwd` is an absolute path, or it has no
  * `cwd` (a custom plumbing object). A relative `cwd`, `.` by default, is
@@ -30,7 +39,7 @@ const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u;
  */
 function fixedDirectory(plumbing) {
   const { cwd } = plumbing;
-  return typeof cwd !== 'string' || ABSOLUTE_PATH.test(cwd);
+  return typeof cwd !== 'string' || isAbsolutePath(cwd);
 }
 
 /**
@@ -56,6 +65,20 @@ const PRE_2_29_ANSWERS = Object.freeze(['--show-object-format', '']);
  * repository, expand it as an abbreviation; the typed APIs refuse it first.
  */
 export default class GitObjectFormat {
+  /**
+   * The plumbing one operation runs all its git on: the format read and the
+   * write that depends on it must reach the same repository, so a `GitPlumbing`
+   * on a relative working directory is pinned to the absolute directory that
+   * names when the operation starts (review of git-stunts/plumbing#37). A
+   * custom plumbing object without that ability is used as it is.
+   * @template T
+   * @param {T} plumbing
+   * @returns {T}
+   */
+  static pinned(plumbing) {
+    return typeof plumbing._pinnedWorkingDirectory === 'function' ? plumbing._pinnedWorkingDirectory() : plumbing;
+  }
+
   /**
    * The repository's object format, read with `git rev-parse
    * --show-object-format` the first time a plumbing asks and remembered for

@@ -78,9 +78,12 @@ export default class GitPersistenceService {
     const input = tree.toMktreeFormat();
     const args = GitCommandBuilder.mktree().build();
 
-    await GitObjectFormat.check(this.plumbing, ids, 'writeTree', 'GitPersistenceService.writeTree');
+    // The format read and mktree run in one repository, wherever the process
+    // moves meanwhile.
+    const plumbing = GitObjectFormat.pinned(this.plumbing);
+    await GitObjectFormat.check(plumbing, ids, 'writeTree', 'GitPersistenceService.writeTree');
 
-    const shaStr = await this.plumbing.execute({
+    const shaStr = await plumbing.execute({
       args,
       input
     });
@@ -125,14 +128,17 @@ export default class GitPersistenceService {
     });
     const input = commit.message + '\n';
 
+    // The format read and commit-tree run in one repository, wherever the
+    // process moves meanwhile.
+    const plumbing = GitObjectFormat.pinned(this.plumbing);
     await GitObjectFormat.check(
-      this.plumbing,
+      plumbing,
       [['treeSha', treeSha], ...parents.map((parent, index) => [`parents[${index}]`, parent])],
       'writeCommit',
       'GitPersistenceService.writeCommit'
     );
 
-    const shaStr = await this.plumbing.execute({
+    const shaStr = await plumbing.execute({
       args,
       env,
       input

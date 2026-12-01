@@ -47,7 +47,7 @@ import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
 import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
 import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
-import GitObjectFormat from './src/domain/services/GitObjectFormat.js';
+import GitObjectFormat, { isAbsolutePath } from './src/domain/services/GitObjectFormat.js';
 import { declareSignalHandler } from './src/infrastructure/SignalOwnership.js';
 
 /**
@@ -199,6 +199,38 @@ export default class GitPlumbing {
     this.orchestrator = orchestrator;
     /** @private */
     this.checker = new GitBinaryChecker({ plumbing: this });
+  }
+
+  /**
+   * This plumbing, or, when its `cwd` is relative, a copy on the absolute
+   * directory that `cwd` names now. An operation that runs several gits that
+   * must reach one repository (an object-format read and the write it guards)
+   * runs them all on the copy, so a `process.chdir()` meanwhile cannot move
+   * the later ones (review of git-stunts/plumbing#37). Where the process's
+   * directory cannot be read, this plumbing is returned unchanged.
+   * @private
+   * @returns {GitPlumbing}
+   */
+  _pinnedWorkingDirectory() {
+    if (isAbsolutePath(this.cwd)) {
+      return this;
+    }
+    let base;
+    try {
+      base = globalThis.process?.cwd?.() ?? globalThis.Deno?.cwd?.();
+    } catch {
+      return this;
+    }
+    if (!isAbsolutePath(base)) {
+      return this;
+    }
+    return new GitPlumbing({
+      runner: this.runner,
+      sessionRunner: this.sessionRunner,
+      cwd: this.cwd === '.' ? base : `${base}/${this.cwd}`,
+      sanitizer: this.sanitizer,
+      orchestrator: this.orchestrator,
+    });
   }
 
   /**

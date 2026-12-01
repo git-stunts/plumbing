@@ -152,21 +152,24 @@ export default class GitRepositoryService {
   async updateRef({ ref, newSha, oldSha }) {
     const gitNewSha = newSha instanceof GitSha ? newSha : GitSha.from(newSha);
     const gitOldSha = oldSha ? (oldSha instanceof GitSha ? oldSha : GitSha.from(oldSha)) : null;
+    const newId = gitNewSha.toString();
+    const oldId = gitOldSha ? gitOldSha.toString() : null;
+    const args = GitCommandBuilder.updateRef()
+      .arg(ref)
+      .arg(newId)
+      .arg(oldId)
+      .build();
     // update-ref would expand a 40-digit id as an abbreviation in a SHA-256
-    // repository (git-stunts/plumbing#34).
+    // repository (git-stunts/plumbing#34). The format read and update-ref run
+    // in one repository, wherever the process moves meanwhile.
+    const plumbing = GitObjectFormat.pinned(this.plumbing);
     await GitObjectFormat.check(
-      this.plumbing,
-      [['newSha', gitNewSha], ...(gitOldSha ? [['oldSha', gitOldSha]] : [])],
+      plumbing,
+      [['newSha', newId], ...(oldId ? [['oldSha', oldId]] : [])],
       'updateRef',
       'GitRepositoryService.updateRef'
     );
-
-    const args = GitCommandBuilder.updateRef()
-      .arg(ref)
-      .arg(gitNewSha.toString())
-      .arg(gitOldSha ? gitOldSha.toString() : null)
-      .build();
-    await this.plumbing.execute({ args });
+    await plumbing.execute({ args });
   }
 
   /**
