@@ -287,6 +287,8 @@ describe('short failing commands never lose stderr', () => {
           command: 'git',
           args: ['rev-parse', '--verify', 'HEAD'],
           cwd: outside,
+          // The runner passes LANG and LC_* through; the expected text is git's untranslated message.
+          env: { LC_ALL: 'C' },
         }),
         expected: 'fatal: not a git repository (or any of the parent directories): .git\n',
       }));
