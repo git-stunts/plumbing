@@ -50,6 +50,8 @@ export default class ExecutionOrchestrator {
           const error = this.classifier.classify({
             code: result.code,
             stderr: result.stderr,
+            timedOut: result.timedOut === true,
+            signal: result.signal ?? null,
             args,
             stdout,
             traceId,
