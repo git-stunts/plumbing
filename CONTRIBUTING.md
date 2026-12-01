@@ -31,7 +31,7 @@ By participating in this project, you are expected to uphold our Code of Conduct
 - **Environment Agnostic**: Use `TextEncoder`/`TextDecoder` and avoid runtime-specific APIs in the domain layer.
 
 ## 🐞 Reporting Bugs
-- Use the GitHub issue tracker.
+- Use the GitHub issue tracker, and file from one of the issue templates (Bug, Feature, Task, Decision, Research, Investigation, Spike). Each one starts with an `issue-dag/2` frontmatter block that places the issue in the project's dependency graph: keep the block, and list any issues it waits on under `.blocked_by`.
 - Provide a minimal reproducible example.
 - Include details about your environment (OS, runtime version).
 

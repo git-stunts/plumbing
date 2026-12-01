@@ -156,6 +156,7 @@ command or session completes and what a timeout reports.
 
 ### Changed
 
+- The repository's GitHub issue forms are the Taskalisk templates (Bug, Feature, Task, Decision, Research, Investigation, Spike), each opening with an `issue-dag/2` frontmatter block. This doesn't affect the published package.
 - **BREAKING**: SHA-256 object ids. `GitSha.from()` accepts 64 hex digits as
   well as 40, so a 64-digit string it used to reject as invalid is now a
   valid `GitSha`; so do `GitShaSchema` and every value built on it
