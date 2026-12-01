@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Prepended `data` readers resume a Node output view paused for nobody**: after the last reader of a flowing Node output view detached, a reader that attached with `prependListener('data', fn)` or `prependOnceListener('data', fn)` received nothing, because only `on`, `addListener`, `once` and `pipe` resumed the paused view. Both prepend methods now resume it, so the new reader gets the rest of the output, every byte once and in order. A view nobody has read yet still does not start flowing on `prependListener('data')`, matching Node (git-stunts/plumbing#48).
+- **Prepended `data` readers resume a Node output view paused for nobody**: after the last reader of a flowing Node output view detached, a reader that attached with `prependListener('data', fn)` or `prependOnceListener('data', fn)` received nothing, because only `on`, `addListener`, `once` and `pipe` resumed the paused view. Both prepend methods now resume it: a `prependListener` reader gets the rest of the output, every byte once and in order, and a `prependOnceListener` reader gets the next chunk, after which the view waits, paused, for the next reader, which gets the remaining bytes. A reader that detaches with `removeAllListeners()` and no argument still loses the rest of the output, whichever way the next reader attaches; that bug predates this fix and is tracked in git-stunts/plumbing#91. A view nobody has read yet still does not start flowing on `prependListener('data')`, matching Node (git-stunts/plumbing#48).
 
 ## [4.0.0-rc.1] - 2026-12-01
 

@@ -130,10 +130,10 @@ export default class StoppableNodeStream {
    * - `removeAllListeners()` keeps plumbing's own listeners: the `error`
    *   listener that stops a failed view from becoming an uncaught error, the
    *   `close` listener that releases the pipe, and a pending `drain`.
-   * - A `data` listener added to a view paused for nobody resumes it, as it
-   *   would a view nobody had read yet. `on`, `addListener` and
-   *   `prependListener` are wrapped; `once`, `pipe` and `prependOnceListener`
-   *   add through them.
+   * - A `data` listener added to a view paused for nobody resumes it. `on`,
+   *   `addListener` and `prependListener` are wrapped; `once`, `pipe` and
+   *   `prependOnceListener` add through them. A view nobody has read yet is
+   *   left to Node: `on` starts it flowing, `prependListener` does not.
    * @private
    */
   _watchReaders() {
