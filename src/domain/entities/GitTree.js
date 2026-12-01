@@ -106,16 +106,15 @@ export default class GitTree {
    * @throws {ValidationError} For an entry whose path holds a newline or a NUL
    * byte, even one written into the entry after it was built, since git would
    * read the rest of that line as another entry (git-stunts/plumbing#84).
+   * Each path is read once, so the path checked is the path written.
    */
   toMktreeFormat() {
-    this._entries.forEach((entry, index) => {
-      GitTreeEntry.assertPath(entry.path, 'GitTree.toMktreeFormat', index);
-    });
-
     return this._entries
-      .map(entry => {
+      .map((entry, index) => {
+        const path = entry.path;
+        GitTreeEntry.assertPath(path, 'GitTree.toMktreeFormat', index);
         const type = entry.isTree() ? 'tree' : 'blob';
-        return `${entry.mode} ${type} ${entry.sha}\t${entry.path}`;
+        return `${entry.mode} ${type} ${entry.sha}\t${path}`;
       })
       .join('\n') + '\n';
   }

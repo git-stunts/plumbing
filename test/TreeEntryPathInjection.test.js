@@ -131,6 +131,45 @@ for (const format of ['sha1', 'sha256']) describe(`tree entry paths in a ${forma
     expect(gitOutside(repoPath, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']).code).not.toBe(0);
   });
 
+  /** Makes `target.path` read `first` once and an injected path on every later read. */
+  const pathThatChanges = (target, first) => {
+    let reads = 0;
+    Object.defineProperty(target, 'path', {
+      get: () => (reads++ === 0 ? first : injected()),
+      configurable: true,
+    });
+  };
+
+  it('writes the path it checked, even when the entry path reads differently the next time', async () => {
+    const { git } = recordingPlumbing(repoPath);
+    const persistence = new GitPersistenceService({ plumbing: git });
+    const entry = new GitTreeEntry({ mode: '100644', sha: blobId, path: 'safe' });
+    const tree = new GitTree(null, [entry]);
+    pathThatChanges(entry, 'safe');
+
+    const treeId = await persistence.writeTree(tree);
+
+    expect(listTree(repoPath, treeId.toString())).toEqual([`100644 blob ${blobId}\tsafe`]);
+  });
+
+  it('createCommitFromFiles writes the file path it checked, even when it reads differently the next time', async () => {
+    const { git } = recordingPlumbing(repoPath);
+    const repo = new GitRepositoryService({ plumbing: git });
+    const file = { content: 'content\n' };
+    pathThatChanges(file, 'safe.txt');
+
+    const commitId = await repo.createCommitFromFiles({
+      branch: null,
+      message: 'checked once',
+      author: signature,
+      committer: signature,
+      parents: [],
+      files: [file],
+    });
+
+    expect(listTree(repoPath, `${commitId}^{tree}`)).toEqual([`100644 blob ${blobId}\tsafe.txt`]);
+  });
+
   it('writes a tree that holds exactly the valid entries it was given', async () => {
     const { git } = recordingPlumbing(repoPath);
     const persistence = new GitPersistenceService({ plumbing: git });
