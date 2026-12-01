@@ -57,9 +57,9 @@ export default class GitObjectFormat {
    * need git 2.29 or later, so exactly those two answers, after trimming, are
    * `sha1`. Every other answer is returned as it is, for `requireKnown()` to
    * refuse: another spelling (git prints lowercase), extra lines, an error.
-   * Only the cached read uses this; the combined reads of changedFiles() and
-   * merge-tree sessions, which need git 2.41 or later, accept `sha1` and
-   * `sha256` alone.
+   * Only the cached read uses this; the combined reads of changedFiles() (git
+   * 2.41 or later) and merge-tree sessions (git 2.43 or later) accept `sha1`
+   * and `sha256` alone.
    * @param {unknown} answer - git's stdout.
    * @returns {string}
    */

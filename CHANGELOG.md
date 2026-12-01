@@ -79,8 +79,9 @@ command or session completes and what a timeout reports.
   before 2.29 does not know `--show-object-format` and prints it back (or
   nothing); `updateRef()`, `writeTree()` and `writeCommit()` read exactly
   those two answers as a SHA-1 repository, since SHA-256 repositories need
-  git 2.29 or later. `changedFiles()` and merge-tree sessions, which need git
-  2.41 or later, accept `sha1` and `sha256` alone (git-stunts/plumbing#34).
+  git 2.29 or later. `changedFiles()` (git 2.41 or later) and merge-tree
+  sessions (git 2.43 or later) accept `sha1` and `sha256` alone
+  (git-stunts/plumbing#34).
 - `terminate()` on a merge-tree session rejects the running and every queued
   call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
   plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps

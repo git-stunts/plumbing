@@ -166,8 +166,9 @@ not know that option and prints it back (or nothing); for `updateRef()`,
 `writeTree()` and `writeCommit()` exactly those two answers are read as a SHA-1
 repository, since SHA-256 repositories need git 2.29 or later. Any other
 answer than `sha1` or `sha256` (git prints them lowercase) is an
-`UnsupportedCapabilityError` and is not remembered; `changedFiles()` and merge-tree
-sessions, which need git 2.41 or later, accept `sha1` and `sha256` alone.
+`UnsupportedCapabilityError` and is not remembered; `changedFiles()` (git 2.41
+or later) and merge-tree sessions (git 2.43 or later) accept `sha1` and
+`sha256` alone.
 `GitSha.EMPTY_TREE`, `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH`,
 `plumbing.emptyTree` and `GitTree.empty()` without a format stay SHA-1 for
 compatibility; use `GitSha.emptyTree(format)` or `GitTree.empty(format)` where

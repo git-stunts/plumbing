@@ -86,7 +86,8 @@ function commitArgument(name, value) {
  * Splits the combined `rev-parse --git-path objects --show-object-format …`
  * answer of changedFiles() and merge-tree sessions into its `count` lines:
  * the objects path, the object format, and any lines after it. These need git
- * 2.41 or later, which prints `sha1` or `sha256`, so no git-before-2.29
+ * 2.41 (changedFiles) or 2.43 (merge-tree sessions) or later, which prints
+ * `sha1` or `sha256`, so no git-before-2.29
  * fallback applies here (git-stunts/plumbing#34). An answer of another shape
  * (a repository path holding a newline adds a line) keeps every line between
  * the path and the trailing lines as the format, for `requireKnown()` to
