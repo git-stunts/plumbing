@@ -172,10 +172,11 @@ write to another repository. `changedFiles()` and `openMergeTreeSession()` read 
 call, in the same `rev-parse` that finds the objects directory they need, so
 they run no extra git for it; on an absolute `cwd` they remember what they
 read for `updateRef()`, `writeTree()` and `writeCommit()`. git before 2.29 does
-not know that option and prints it back (or nothing); for `updateRef()`,
-`writeTree()` and `writeCommit()` exactly those two answers are read as a SHA-1
+not know that option and prints it back; for `updateRef()`,
+`writeTree()` and `writeCommit()` exactly that answer is read as a SHA-1
 repository, since SHA-256 repositories need git 2.29 or later. Any other
-answer than `sha1` or `sha256` (git prints them lowercase) is an
+answer than `sha1` or `sha256` (git prints them lowercase), including an empty
+one, which no git prints, is an
 `UnsupportedCapabilityError` and is not remembered; `changedFiles()` (git 2.41
 or later) and merge-tree sessions (git 2.43 or later) accept `sha1` and
 `sha256` alone.
