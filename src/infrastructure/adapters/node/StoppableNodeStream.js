@@ -45,11 +45,18 @@ export default class StoppableNodeStream {
         resolve();
         return;
       }
+      // Settle on the source's end as well as its close: a stream created with
+      // emitClose: false ends without ever emitting 'close'.
       source.once('close', resolve);
+      source.once('end', resolve);
+      source.once('error', resolve);
     });
     source.on('data', (chunk) => this._accept(chunk));
     source.once('end', () => this._endView());
     source.once('error', (error) => this._failView(error));
+    // A source destroyed without 'end' or 'error' still ends the view, so a
+    // reader is never left waiting on a pipe that has gone.
+    source.once('close', () => this._endView());
     this.stream.once('close', () => {
       if (!this._viewEnded) {
         // The reader abandoned the view.

@@ -208,11 +208,13 @@ completion or `terminate()`/`abort()` when abandoning work. Plumbing owns the
 process and Git protocol mechanics only; callers such as `@git-stunts/git-cas`
 own pooling, chunking, caching, retention, and eviction policy.
 
-Each command and session runs as the leader of its own process group (not on
-Windows). A deadline or `terminate()` stops git together with any helper it
-started, output nobody reads never holds completion, and a running command
+Each command and session runs as the leader of its own process group. A
+deadline or `terminate()` stops git together with any helper it started; on
+Windows, which has no process groups, it stops git alone, and a helper can
+outlive it. Output nobody reads never holds completion. A running command
 does not outlive the process that started it: plumbing passes `SIGINT`,
-`SIGTERM` and `SIGHUP` on to it and stops it on exit. On Deno, stopping the
+`SIGTERM` and `SIGHUP` on to it, and on exit sends it `SIGTERM`, which a
+helper can ignore. On Deno, stopping the
 group needs unscoped `--allow-run`. See
 [Custom Runners](./docs/CUSTOM_RUNNERS.md) for the exact completion rules.
 

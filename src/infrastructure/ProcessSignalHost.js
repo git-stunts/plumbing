@@ -14,7 +14,9 @@ export default class ProcessSignalHost {
   }
 
   onSignal(signal, handler) {
-    this._process.on(signal, handler);
+    // First, so the registry sees the application's listeners, once() ones
+    // included, before Node removes them as it calls them.
+    this._process.prependListener(signal, handler);
   }
 
   offSignal(signal, handler) {
@@ -29,8 +31,8 @@ export default class ProcessSignalHost {
     this._process.off('exit', handler);
   }
 
-  othersListen(signal) {
-    return this._process.listenerCount(signal) > 0;
+  othersListen(signal, own) {
+    return this._process.rawListeners(signal).some((listener) => listener !== own);
   }
 
   raise(signal) {

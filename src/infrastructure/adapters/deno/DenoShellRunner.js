@@ -147,6 +147,10 @@ export default class DenoShellRunner {
       write: async (bytes) => await writer.write(bytes),
       closeInput: async () => await closeInput(),
       terminate: () => {
+        // Terminating twice is terminating once.
+        if (terminated) {
+          return;
+        }
         terminated = true;
         void closeInput(true).catch(() => {});
         group.signal('SIGTERM');
@@ -199,7 +203,12 @@ export default class DenoShellRunner {
     }).then(async ({ code, signal, error, timedOut }) => {
       group.complete();
       void writer.abort().catch(() => {});
-      await inputWritten;
+      // At a deadline the write may never finish: Deno's abort() waits for an
+      // in-flight subprocess write rather than interrupting it, and a helper can
+      // hold the pipe without reading. The timeout result does not wait for it.
+      if (!timedOut) {
+        await inputWritten;
+      }
       return {
         code: timedOut && code === 0 ? 1 : code,
         ...(error === undefined ? {} : { error }),

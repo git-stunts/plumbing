@@ -32,6 +32,10 @@ export default class DenoSignalHost {
    * Deno does not say whether anyone else listens, so the signal is raised
    * again; an application's own listener then sees it a second time.
    */
+  /**
+   * Deno has no way to count signal listeners, so this cannot tell whether the
+   * application handles the signal itself (git-stunts/plumbing#35).
+   */
   othersListen() {
     return false;
   }
