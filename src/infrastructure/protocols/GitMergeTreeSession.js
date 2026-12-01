@@ -49,8 +49,11 @@ export default class GitMergeTreeSession {
    * @param {function(): Promise<import('../CommandSession.js').default>} options.open
    *   Starts one isolated merge-tree process.
    * @param {function(): Promise<void>} [options.release] - Runs once, when the session closes.
+   * @param {'sha1'|'sha256'|null} [options.objectFormat=null] - The repository's object
+   *   format; when given, a pair of the other format is refused before git runs.
    */
-  constructor({ open, release = async () => {} }) {
+  constructor({ open, release = async () => {}, objectFormat = null }) {
+    this._objectFormat = objectFormat;
     this._open = open;
     this._release = release;
     this._closed = false;
@@ -78,7 +81,7 @@ export default class GitMergeTreeSession {
    * @returns {Promise<ReadonlyArray<GitMergeResult>>}
    */
   async mergeMany(pairs, { maxBytes = DEFAULT_MAX_BUFFER_SIZE } = {}) {
-    const batch = buildBatch(pairs);
+    const batch = buildBatch(pairs, this._objectFormat);
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
       throw new InvalidArgumentError('maxBytes must be a positive safe integer', OPERATION, {
         maxBytes,
@@ -301,7 +304,7 @@ function explain(result, answered, operation) {
  * Validates every pair before any byte reaches git.
  * @returns {{input: string, count: number}}
  */
-function buildBatch(pairs) {
+function buildBatch(pairs, objectFormat) {
   if (!Array.isArray(pairs)) {
     throw new InvalidArgumentError('pairs must be an array', OPERATION);
   }
@@ -315,6 +318,14 @@ function buildBatch(pairs) {
   const lines = pairs.map((pair, index) => {
     const ours = commitId(pair?.ours, `pairs[${index}].ours`, OPERATION);
     const theirs = commitId(pair?.theirs, `pairs[${index}].theirs`, OPERATION);
+    requireObjectFormat(
+      [
+        [`pairs[${index}].ours`, ours],
+        [`pairs[${index}].theirs`, theirs],
+      ],
+      objectFormat,
+      OPERATION
+    );
     return `${ours} ${theirs}\n`;
   });
   return { input: lines.join(''), count: lines.length };
@@ -339,4 +350,30 @@ export function commitId(value, name, operation) {
     }
   }
   throw new InvalidArgumentError(`${name} must be a commit id (GitSha)`, operation, { [name]: value });
+}
+
+/**
+ * Refuses ids that are not all of one object format, and, when the
+ * repository's format is known, ids of the other format, before git sees any
+ * of them: git would report such an id as a bad object, not a mismatch.
+ * @param {Array<[string, GitSha|string]>} named - Each id with its argument's name.
+ * @param {'sha1'|'sha256'|null} objectFormat - The repository's, or `null` before it is read.
+ * @param {string} operation
+ */
+export function requireObjectFormat(named, objectFormat, operation) {
+  if (named.length === 0) {
+    return;
+  }
+  const [firstName, firstId] = named[0];
+  const expected = objectFormat ?? GitSha.from(`${firstId}`).format;
+  for (const [name, id] of named) {
+    const format = GitSha.from(`${id}`).format;
+    if (format !== expected) {
+      const reason =
+        objectFormat === null
+          ? `${name} is a ${format} object id and ${firstName} a ${expected} one`
+          : `${name} is a ${format} object id, but the repository uses ${expected}`;
+      throw new InvalidArgumentError(reason, operation, { [name]: `${id}`, format, expected });
+    }
+  }
 }

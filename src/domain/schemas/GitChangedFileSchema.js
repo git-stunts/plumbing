@@ -8,9 +8,12 @@ const PATH_BYTES = z
 
 const LINE_COUNT = z.number().int().nonnegative().nullable();
 const MODE = z.string().regex(/^[0-7]{6}$/u, 'A mode is six octal digits');
-const OID = z.string().regex(/^[0-9a-f]{40}$/u, 'An object id is 40 lowercase hex digits');
+const OID = z
+  .string()
+  .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u, 'An object id is 40 (SHA-1) or 64 (SHA-256) lowercase hex digits');
 const ABSENT_MODE = '000000';
-const ABSENT_OID = '0'.repeat(40);
+/** The null id of an id's format: as many zeros as the id has digits. */
+const absentOid = (oid) => '0'.repeat(oid.length);
 
 /**
  * The statuses `git diff-tree` gives a file between two trees: Added,
@@ -26,8 +29,10 @@ const moved = (status) => status === 'R' || status === 'C';
  * `status`, `score`, the modes and the object ids are git's raw diff record;
  * the counts are its numstat record. An added file's previous side and a
  * deleted file's new side are git's absent mode (`000000`) and the null id.
- * A rename or copy carries its similarity `score` and the previous path, in
- * both forms. A binary file has `null` counts and `binary: true`.
+ * Both object ids are of the repository's format, SHA-1 or SHA-256, and the
+ * null id is that format's. A rename or copy carries its similarity `score`
+ * and the previous path, in both forms. A binary file has `null` counts and
+ * `binary: true`.
  */
 export const GitChangedFileSchema = z
   .object({
@@ -45,6 +50,9 @@ export const GitChangedFileSchema = z
     removed: LINE_COUNT,
     binary: z.boolean(),
   })
+  .refine((file) => file.previousOid.length === file.oid.length, {
+    message: 'Both object ids are of one format',
+  })
   .refine((file) => (file.previousPath === undefined) === (file.previousPathBytes === undefined), {
     message: 'A previous path needs both its text and its bytes',
   })
@@ -55,10 +63,10 @@ export const GitChangedFileSchema = z
     message: 'A rename or copy, and only one, has a similarity score',
   })
   .refine(
-    (file) => file.status !== 'A' || (file.previousMode === ABSENT_MODE && file.previousOid === ABSENT_OID),
+    (file) => file.status !== 'A' || (file.previousMode === ABSENT_MODE && file.previousOid === absentOid(file.oid)),
     { message: 'An added file has no previous mode or object' }
   )
-  .refine((file) => file.status !== 'D' || (file.mode === ABSENT_MODE && file.oid === ABSENT_OID), {
+  .refine((file) => file.status !== 'D' || (file.mode === ABSENT_MODE && file.oid === absentOid(file.previousOid)), {
     message: 'A deleted file has no new mode or object',
   })
   .refine(

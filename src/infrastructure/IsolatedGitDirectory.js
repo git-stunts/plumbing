@@ -17,6 +17,13 @@ const CONFIG =
   '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tattributesFile = /dev/null\n\tbigFileThreshold = 512m\n';
 
 /**
+ * The same configuration for a SHA-256 repository's objects, as
+ * `git init --object-format=sha256` writes it: format version 1 with the
+ * `objectFormat` extension, so git reads 64-digit object ids.
+ */
+const SHA256_CONFIG = `${CONFIG.replace('repositoryformatversion = 0', 'repositoryformatversion = 1')}[extensions]\n\tobjectFormat = sha256\n`;
+
+/**
  * A minimal bare git directory in the system temporary directory.
  *
  * An isolated session points `GIT_DIR` here and `GIT_OBJECT_DIRECTORY` at the
@@ -24,7 +31,8 @@ const CONFIG =
  * (absent) `info/attributes` instead of the repository's, and still reads and
  * writes the repository's objects. It holds no objects and no refs, and is
  * written by hand rather than by `git init`, so no template directory reaches
- * it. Only SHA-1 repositories are supported, as everywhere in plumbing.
+ * it. Its object format is the repository's, SHA-1 or SHA-256
+ * (git-stunts/plumbing#34).
  *
  * It is held in the LiveResourceRegistry until disposed, so a process that
  * exits or is ended by SIGINT, SIGTERM or SIGHUP with a session still open
@@ -57,9 +65,10 @@ export default class IsolatedGitDirectory {
   /**
    * @param {Object} [options]
    * @param {LiveResourceRegistry} [options.registry=LiveResourceRegistry.shared()]
+   * @param {'sha1'|'sha256'} [options.objectFormat='sha1'] - The repository's object format.
    * @returns {Promise<IsolatedGitDirectory>}
    */
-  static async create({ registry = LiveResourceRegistry.shared() } = {}) {
+  static async create({ registry = LiveResourceRegistry.shared(), objectFormat = 'sha1' } = {}) {
     const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
     const { rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
@@ -76,7 +85,7 @@ export default class IsolatedGitDirectory {
       await mkdir(join(path, 'objects'));
       await mkdir(join(path, 'refs'));
       await writeFile(join(path, 'HEAD'), 'ref: refs/heads/main\n');
-      await writeFile(join(path, 'config'), CONFIG);
+      await writeFile(join(path, 'config'), objectFormat === 'sha256' ? SHA256_CONFIG : CONFIG);
     } catch (error) {
       await remove(path);
       throw error;

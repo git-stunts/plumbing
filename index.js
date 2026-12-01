@@ -45,8 +45,9 @@ import GitCatFileSession from './src/infrastructure/protocols/GitCatFileSession.
 import GitFastImportSession from './src/infrastructure/protocols/GitFastImportSession.js';
 import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js';
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
-import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
+import GitMergeTreeSession, { commitId, requireObjectFormat } from './src/infrastructure/protocols/GitMergeTreeSession.js';
 import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
+import { OBJECT_ID_LENGTHS } from './src/domain/schemas/GitShaSchema.js';
 
 /**
  * git 2.41 and 2.42 accept `--attr-source` with `merge-tree` but segfault on it;
@@ -81,7 +82,22 @@ function commitArgument(name, value) {
   });
 }
 
-const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/**
+ * Refuses an object format that has no object id length plumbing knows:
+ * git reports `sha1` or `sha256` (git-stunts/plumbing#34).
+ * @param {string} objectFormat - As `rev-parse --show-object-format` reported it.
+ * @param {string} capability
+ * @param {string} operation
+ */
+function requireKnownFormat(objectFormat, capability, operation) {
+  if (!Object.hasOwn(OBJECT_ID_LENGTHS, objectFormat)) {
+    throw new UnsupportedCapabilityError(`${capability} in ${objectFormat} repositories`, operation, {
+      objectFormat,
+    });
+  }
+}
+
+const CANONICAL_UTC_TIMESTAMP =/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function normalizePruneExpiry(expiresBefore) {
   if (typeof expiresBefore !== 'string' || !CANONICAL_UTC_TIMESTAMP.test(expiresBefore)) {
@@ -463,11 +479,8 @@ export default class GitPlumbing {
         ],
       })
     ).split('\n');
-    if (objectFormat !== 'sha1') {
-      throw new UnsupportedCapabilityError(`merge-tree sessions in ${objectFormat} repositories`, operation, {
-        objectFormat,
-      });
-    }
+    requireKnownFormat(objectFormat, 'merge-tree sessions', operation);
+    requireObjectFormat([['attributesFrom', source]], objectFormat, operation);
     // The private git directory has no `shallow` file and no remotes: git
     // would read a shallow or partial clone's objects as if they were complete.
     if (shallow === 'true') {
@@ -492,7 +505,7 @@ export default class GitPlumbing {
       ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
     ];
     this.sanitizer.sanitize(args);
-    const directory = await IsolatedGitDirectory.create();
+    const directory = await IsolatedGitDirectory.create({ objectFormat });
     return new GitMergeTreeSession({
       open: async () =>
         await this._openSession({
@@ -502,6 +515,7 @@ export default class GitPlumbing {
           isolation: { gitDir: directory.path, objectDirectory },
         }),
       release: async () => await directory.dispose(),
+      objectFormat,
     });
   }
 
@@ -590,6 +604,12 @@ export default class GitPlumbing {
     const from = commitArgument('base', base);
     const to = commitArgument('head', head);
     const attributes = attributesFrom === undefined ? to : commitArgument('attributesFrom', attributesFrom);
+    const commits = [
+      ['base', from],
+      ['head', to],
+      ...(attributesFrom === undefined ? [] : [['attributesFrom', attributes]]),
+    ];
+    requireObjectFormat(commits, null, CHANGED_FILES);
     if (typeof renames !== 'boolean') {
       throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
     }
@@ -605,11 +625,8 @@ export default class GitPlumbing {
         args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
       })
     ).split('\n');
-    if (objectFormat !== 'sha1') {
-      throw new UnsupportedCapabilityError(`changedFiles in ${objectFormat} repositories`, CHANGED_FILES, {
-        objectFormat,
-      });
-    }
+    requireKnownFormat(objectFormat, 'changedFiles', CHANGED_FILES);
+    requireObjectFormat(commits, objectFormat, CHANGED_FILES);
     // git ignores an --attr-source that names no object, and would mark
     // binaries by no attributes at all.
     await this._requireObject(attributes, CHANGED_FILES);
@@ -626,7 +643,7 @@ export default class GitPlumbing {
       from.toString(),
       to.toString(),
     ];
-    const directory = await IsolatedGitDirectory.create();
+    const directory = await IsolatedGitDirectory.create({ objectFormat });
     let output;
     let result;
     try {
@@ -708,7 +725,7 @@ export default class GitPlumbing {
       });
     }
     if (result.code !== 0) {
-      const named = /(?:bad object|unable to read(?: tree \()?) ?([0-9a-f]{40})/u.exec(stderr)?.[1];
+      const named = /(?:bad object|unable to read(?: tree \()?) ?([0-9a-f]{64}|[0-9a-f]{40})/u.exec(stderr)?.[1];
       for (const oid of named ? [named] : commits.map(String)) {
         const { status } = await this.executeWithStatus({ args: ['cat-file', '-e', oid] });
         if (status !== 0) {
@@ -767,7 +784,9 @@ export default class GitPlumbing {
   }
 
   /**
-   * Returns the SHA-1 of the empty tree.
+   * Returns the SHA-1 empty tree, whatever the repository's object format.
+   * In a SHA-256 repository use `GitSha.emptyTree('sha256')`; `GitSha.emptyTree(format)`
+   * names the empty tree of either format (git-stunts/plumbing#34).
    * @returns {string}
    */
   get emptyTree() {

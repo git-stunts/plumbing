@@ -10,7 +10,7 @@ const NUL = 0x00;
 const COLON = 0x3a;
 const OPERATION = 'GitDiffTreeDecoder.decode';
 const DECODER = new TextDecoder();
-const RAW_HEADER = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([AMDRCT])(\d{0,3})$/u;
+const RAW_HEADER = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([AMDRCT])(\d{0,3})$/u;
 
 /**
  * Decodes git's `-z` raw and numstat records (git-diff-tree(1), "Raw output

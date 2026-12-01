@@ -1,11 +1,16 @@
 import { z } from 'zod';
 
 /**
- * Zod schema for GitSha validation.
+ * The length of an object id in each object format git supports.
+ */
+export const OBJECT_ID_LENGTHS = Object.freeze({ sha1: 40, sha256: 64 });
+
+/**
+ * Zod schema for GitSha validation: a SHA-1 (40 hex digits) or SHA-256
+ * (64 hex digits) object id, lowercased.
  */
 export const GitShaSchema = z.string()
-  .length(40)
-  .regex(/^[a-f0-9]+$/i)
+  .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)
   .transform(val => val.toLowerCase());
 
 /**
