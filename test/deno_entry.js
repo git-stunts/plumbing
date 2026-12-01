@@ -17,6 +17,7 @@ import './RepositoryFormatting.test.js';
 import './ShellRunner.test.js';
 import './ChangedFiles.test.js';
 import './Sha256Repositories.test.js';
+import './GitlinkTreeEntries.test.js';
 import './ObjectFormatServices.test.js';
 import './ObjectFormatReads.test.js';
 import './ObjectFormatAnswers.test.js';
