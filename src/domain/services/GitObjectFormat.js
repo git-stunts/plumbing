@@ -10,6 +10,9 @@ import { OBJECT_ID_LENGTHS } from '../schemas/GitShaSchema.js';
 /** Each plumbing's object format, as a promise: a repository's format never changes. */
 const FORMATS = new WeakMap();
 
+/** A format word as git reports one: `sha1`, `sha256`, or one plumbing does not know. */
+const FORMAT_WORD = /^[a-z][a-z0-9]*$/u;
+
 /**
  * A repository names its objects in one format, `sha1` or `sha256`
  * (git-stunts/plumbing#34). An id of the other format names no object there,
@@ -26,7 +29,7 @@ export default class GitObjectFormat {
   static async of(plumbing) {
     let format = FORMATS.get(plumbing);
     if (format === undefined) {
-      format = plumbing.execute({ args: ['rev-parse', '--show-object-format'] }).then((output) => output.trim());
+      format = plumbing.execute({ args: ['rev-parse', '--show-object-format'] }).then(GitObjectFormat.parse);
       FORMATS.set(plumbing, format);
       // A failed read is not remembered: the next call reads again.
       format.catch(() => {
@@ -36,6 +39,20 @@ export default class GitObjectFormat {
       });
     }
     return await format;
+  }
+
+  /**
+   * The format in git's answer to `--show-object-format`. git before 2.29
+   * does not know the option and prints it back; SHA-256 repositories need
+   * git 2.29 or later, so an answer that is not a format word (the option
+   * itself, or nothing) is a SHA-1 repository. A format word plumbing does
+   * not know is kept, for `requireKnown()` to refuse.
+   * @param {string} answer - git's line for `--show-object-format`.
+   * @returns {string}
+   */
+  static parse(answer) {
+    const format = String(answer ?? '').trim();
+    return FORMAT_WORD.test(format) ? format : 'sha1';
   }
 
   /**
@@ -56,9 +73,12 @@ export default class GitObjectFormat {
    */
   static requireKnown(format, capability, operation) {
     if (!Object.hasOwn(OBJECT_ID_LENGTHS, format)) {
-      throw new UnsupportedCapabilityError(`${capability} in ${format} repositories`, operation, {
+      const error = new UnsupportedCapabilityError(`${capability} in ${format} repositories`, operation, {
         objectFormat: format,
       });
+      // The repository, not the runner, is what is unsupported.
+      error.message = `The repository's object format is ${format}; ${capability} supports sha1 and sha256 repositories`;
+      throw error;
     }
   }
 

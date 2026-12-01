@@ -452,7 +452,7 @@ export default class GitPlumbing {
     this._requireIsolatedSessions(operation);
 
     await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
-    const [objectDirectory, objectFormat, shallow] = (
+    const [objectDirectory, reportedFormat, shallow] = (
       await this.execute({
         args: [
           'rev-parse',
@@ -464,6 +464,7 @@ export default class GitPlumbing {
         ],
       })
     ).split('\n');
+    const objectFormat = GitObjectFormat.parse(reportedFormat);
     GitObjectFormat.requireKnown(objectFormat, 'merge-tree sessions', operation);
     GitObjectFormat.remember(this, objectFormat);
     GitObjectFormat.require([['attributesFrom', source]], objectFormat, operation);
@@ -606,11 +607,12 @@ export default class GitPlumbing {
     }
     this._requireIsolatedSessions(CHANGED_FILES);
     await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);
-    const [objectDirectory, objectFormat] = (
+    const [objectDirectory, reportedFormat] = (
       await this.execute({
         args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
       })
     ).split('\n');
+    const objectFormat = GitObjectFormat.parse(reportedFormat);
     GitObjectFormat.requireKnown(objectFormat, 'changedFiles', CHANGED_FILES);
     GitObjectFormat.remember(this, objectFormat);
     GitObjectFormat.require(commits, objectFormat, CHANGED_FILES);
