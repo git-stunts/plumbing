@@ -13,19 +13,49 @@ import GitTreeEntry from '../src/domain/entities/GitTreeEntry.js';
 // `git ls-tree`, run outside plumbing through node:child_process. The gitlink
 // names a commit that is not in the object database: git does not require a
 // submodule's commit to exist, and writeTree() does not pass `--missing`.
+//
+// The whole file runs with GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1
+// and HOME in a temporary directory, so the host's configuration reaches
+// neither plumbing nor the oracle.
 const GITLINK = { sha1: '1'.repeat(40), sha256: '2'.repeat(64) };
+const PINNED = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1' };
+
+let home;
 
 /** Runs real git outside plumbing, with none of the host's configuration. */
 function gitOutside(cwd, args) {
   const result = spawnSync('git', args, {
     cwd,
-    env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    env: { PATH: process.env.PATH, HOME: home, ...PINNED },
   });
   return { code: result.status, stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
 }
 
+// One enclosing suite, so the environment hooks below are suite hooks: Deno's
+// BDD runner refuses a global hook once a test is registered.
 describe('writeTree with a gitlink entry', () => {
+  let savedEnvironment;
   let repositories;
+
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'git-plumbing-home-'));
+    savedEnvironment = Object.fromEntries(
+      ['HOME', 'XDG_CONFIG_HOME', ...Object.keys(PINNED)].map((key) => [key, process.env[key]])
+    );
+    Object.assign(process.env, PINNED, { HOME: home });
+    delete process.env.XDG_CONFIG_HOME;
+  });
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(savedEnvironment)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  });
 
   beforeEach(() => {
     repositories = [];
