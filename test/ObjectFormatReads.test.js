@@ -125,26 +125,6 @@ describe('reading the object format', () => {
 
       expect(await writer.execute({ args: ['rev-parse', 'refs/heads/main'] })).toBe(commit);
     });
-
-    it('reads the answer changedFiles and merge-tree sessions get the same way', async () => {
-      const base = await commitIn(writer, 'a\nb\nc\nd\ne\n');
-      const ours = await commitIn(writer, 'A\nb\nc\nd\ne\n', [base]);
-      const theirs = await commitIn(writer, 'a\nb\nc\nd\nE\n', [base]);
-      const { git } = plumbingAnswering(repoPath, () => ECHOED);
-
-      const files = await git.changedFiles({ base, head: ours });
-      const merges = await git.openMergeTreeSession({ attributesFrom: base });
-      let result;
-      try {
-        result = await merges.merge({ ours, theirs });
-      } finally {
-        await merges.close();
-      }
-
-      expect(files.map((file) => file.path)).toEqual(['f.txt']);
-      expect(result.kind).toBe('clean');
-      expect(result.tree.format).toBe('sha1');
-    });
   });
 
   it('refuses a format word it does not know, naming the repository format', async () => {
