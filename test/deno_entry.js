@@ -29,6 +29,7 @@ import './NodeViewReaderDetach.test.js';
 import './DenoSignalHost.test.js';
 import './SignalHandlerDeclaration.test.js';
 import './ProcessGroupDeadline.test.js';
+import './DeadlineTruncation.test.js';
 import './StderrCompleteness.test.js';
 import './StreamCompletion.test.js';
 import './Streaming.test.js';
