@@ -12,6 +12,7 @@ command or session completes and what a timeout reports.
 
 ### Added
 
+- **Declaring a signal handler plumbing cannot see**: `declareSignalHandler(signal)` declares that the application handles `SIGINT`, `SIGTERM` or `SIGHUP` itself, for a listener plumbing cannot see, such as one a Deno application added before plumbing was loaded. While the declaration stands, plumbing passes the signal on to running commands but neither raises it again nor, on Deno, exits the process. It returns a function that withdraws the declaration; withdrawing twice is harmless. Any other signal throws `InvalidArgumentError`. Declarations are shared by every copy of plumbing in the process (git-stunts/plumbing#35).
 - **Typed changed-files read**: `changedFiles({ base, head, renames, attributesFrom })`
   returns one validated `GitChangedFile` per file changed between two
   commits, from one isolated
@@ -83,11 +84,12 @@ command or session completes and what a timeout reports.
   listener for the signal, plumbing then removes its listeners and raises the
   signal again on the current process, so the process ends as it would have
   without plumbing. If the application has its own listener, `once()` ones
-  included, plumbing does not raise it again on Node and Bun; Deno cannot tell
-  (git-stunts/plumbing#35), so an application listener sees the signal twice.
+  included, plumbing does not raise it again (on Deno, see the next entry).
   On process exit (`unload` on Deno) plumbing sends `SIGTERM` to every live
   group synchronously; a helper that ignores `SIGTERM` can keep running. The
   listeners are removed when the last command completes.
+- **Deno sees the application's own signal listeners**: Deno has no way to count signal listeners, so plumbing wraps `Deno.addSignalListener` and `Deno.removeSignalListener` when it is loaded and records the listeners the application adds through them; it registers no listener of its own with Deno for this. A listener removed through the wrapper still counts until the next microtask checkpoint, so one that removes itself as it runs, as `once()` would, still counts for that delivery. Because Deno can complete several async operations before it runs microtasks, a signal that arrives in the same batch as the removal of the application's last listener still sees that listener: plumbing passes the signal on but does not end the process for it, erring towards not ending the process. With such a listener, plumbing forwards the signal to its groups but does not raise it again, so the application's listener no longer sees it twice, and under a scoped `--allow-run` an application that handles `SIGINT` is no longer exited with status 130. Deno still holds the application's own function, so a `removeSignalListener` saved before plumbing loaded removes it and leaves nothing of plumbing's registered; plumbing does not see that removal, and keeps counting the listener while it runs a command. A frozen or read-only Deno namespace is left unchanged and loading plumbing does not throw; plumbing then sees no listeners on it, so when Deno refuses the self-signal it exits with `128 + signal number` (130 for `SIGINT`) unless the application has declared its handler. If something later replaces plumbing's wrapper, plumbing never exits the process for a self-signal Deno refuses. Listeners added before plumbing is loaded cannot be seen; declare them with `declareSignalHandler()`. On every runtime, the signal listeners of another copy of plumbing in the process no longer count as the application's (git-stunts/plumbing#35).
+- **A Node reader that detaches mid-read no longer stalls the child**: If a reader removed its `data` or `readable` listener while the pipe was paused for it, the pipe stayed paused and the child stalled on a full pipe until its deadline, or forever without one. A flowing reader that removed its last `data` listener left the view flowing, so the rest of the output was emitted to nobody and lost. When the last reader leaves, the view now stops flowing and the pipe resumes, and the rest of the output goes to the bounded buffer for a later reader. `removeAllListeners()` on the view keeps plumbing's own listeners, so passing the bound fails the view with `UnreadOutputLimitError` instead of an uncaught error (git-stunts/plumbing#35).
 - **Completion never waits on output nobody reads**: Both output pipes are
   drained continuously. While nobody reads stdout, the runner keeps up to
   10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; a reader that reads

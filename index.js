@@ -47,6 +47,7 @@ import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
 import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
 import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
+import { declareSignalHandler } from './src/infrastructure/SignalOwnership.js';
 
 /**
  * git 2.41 and 2.42 accept `--attr-source` with `merge-tree` but segfault on it;
@@ -131,6 +132,7 @@ export {
   SESSION_ISOLATION,
   CommandRetryPolicy,
   GitRepositoryService,
+  declareSignalHandler,
 };
 
 /**

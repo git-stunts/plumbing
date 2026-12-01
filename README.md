@@ -262,6 +262,28 @@ helper can ignore. On Deno, stopping the
 group needs unscoped `--allow-run`. See
 [Custom Runners](./docs/CUSTOM_RUNNERS.md) for the exact completion rules.
 
+After passing a signal on, plumbing raises it again on the current process, so the process ends as it would have without plumbing, unless the application handles that signal itself. On Node and Bun plumbing counts the process's listeners for the signal. Deno has no way to count signal listeners, so on Deno importing plumbing wraps `Deno.addSignalListener` and `Deno.removeSignalListener`. The wrappers call through to Deno's own functions and record the listeners the application adds. Without this, plumbing would raise a signal the application handles; and under a scoped `--allow-run`, where Deno refuses that self-signal, it would exit the application. A listener added before plumbing is loaded cannot be seen. Static imports are hoisted and evaluated in order, so this happens when the listener is added in a module imported ahead of plumbing. Declare such a listener instead:
+
+```javascript
+// interrupts.js
+export function onInterrupt() {
+  // The application's own handling of Ctrl-C.
+}
+Deno.addSignalListener('SIGINT', onInterrupt);
+```
+
+```javascript
+// main.js
+import './interrupts.js'; // evaluated before plumbing, so plumbing cannot see its listener
+import { declareSignalHandler } from '@git-stunts/plumbing';
+
+const withdraw = declareSignalHandler('SIGINT'); // SIGINT, SIGTERM or SIGHUP
+// ... later, when the application stops handling SIGINT itself:
+withdraw();
+```
+
+A declaration works on every runtime and in every copy of plumbing loaded in the process. Any other signal name throws `InvalidArgumentError`, and withdrawing twice is harmless.
+
 The Docker-only microbenchmark compares one-at-a-time operations with bounded
 batch windows or a persistent ref session against fresh SHA-256 repositories.
 It records elapsed time, Git process topology, stdin write count, and exact
