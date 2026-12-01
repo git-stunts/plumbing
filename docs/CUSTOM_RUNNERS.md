@@ -47,12 +47,15 @@ ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential
 helpers), and a helper that outlives git keeps the pipe open, so exit alone is
 not completion.
 
+`stderr` must be complete when `exitPromise` resolves: every byte the process wrote before its pipe ended, up to the stderr bound. A runtime can report the exit before the last stderr arrives (Node emits `exit` before `close`), and the error classifier reads `stderr`, so a runner that resolves on exit can turn a lock race into a generic failure with empty diagnostics. The Node, Bun and Deno runners all wait for the pipe to end before they resolve (git-stunts/plumbing#9).
+
 The built-in runners keep to these rules:
 
 - **Process groups.** Each command starts as the leader of a new process group.
   At the deadline the runner sends `SIGKILL` to the whole group and ends both
-  pipes, so a reader sees the end of stdout and `exitPromise` resolves with
-  `timedOut: true`. After a `SIGKILL`, or once the command has completed, the
+  pipes, so a reader sees the end of stdout, and `exitPromise` resolves with
+  `timedOut: true` once the leader has exited and both released pipes have
+  closed; stderr then holds what arrived before the deadline. After a `SIGKILL`, or once the command has completed, the
   group id is never signalled again: the leader may have been reaped and its
   id reused.
 - **`signal` and `code`.** `signal` is the signal the leader died of, whoever

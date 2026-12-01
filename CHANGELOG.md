@@ -143,6 +143,7 @@ command or session completes and what a timeout reports.
   `run()` whose caller awaits `exitPromise` before reading no longer hang or
   wait for the deadline. `terminate()` releases stdout at once and stderr once
   git has exited.
+- **stderr is complete when a command completes**: The Node runner used to resolve `exitPromise` on the child's `exit` event, which Node emits before the stdio pipes close, so a short git failure under concurrency could report exit 128 with empty stderr, and a compare-and-swap race classified as a generic `GitPlumbingError` instead of `GitRepositoryLockedError`. Completion on every runtime now waits for both pipes to end after the exit (since the process-group work above), and the stderr returned is everything git wrote up to the stderr bound. After a deadline, `exitPromise` and `finished` also wait for both released pipes to close before reporting `timedOut: true`; releasing a pipe closes it, so a helper that holds the other end still cannot hold the caller. Tests cover stderr that arrives after the exit event, settlement once across `error`, `exit` and `close`, the shared completion contract on Node and Web streams, and many concurrent short failures on Node, Bun and Deno (git-stunts/plumbing#9).
 - **Input a command never reads**: A `run()` whose child exits without reading
   its `input` reports the child's exit status. Node no longer crashes on an
   unhandled `EPIPE`, Bun no longer leaves an unhandled rejection, and Deno no
