@@ -275,6 +275,84 @@ describe('object formats in the typed services', () => {
       await repo.updateRef({ ref: 'refs/heads/main', newSha: second });
       expect(gitOutside(sha256.repoPath, ['rev-parse', 'refs/heads/main']).stdout).toBe(second);
     });
+
+    it('runs the write in the repository whose format it checked, if the process moves meanwhile', async () => {
+      // Review of #37, C4: the format read and the write are one operation;
+      // a chdir while the read is pending must not move the write.
+      const sha1 = await repository('sha1');
+      const sha256 = await repository('sha256');
+      const target = await commitIn(sha256.writer, 'two');
+      const ports = ShellRunnerFactory.createPorts();
+      const cwds = [];
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      let reading;
+      const started = new Promise((resolve) => {
+        reading = resolve;
+      });
+      const runner = async (options) => {
+        cwds.push([options.args.includes('update-ref') ? 'update-ref' : 'read', options.cwd]);
+        const result = await ports.runner(options);
+        if (options.args.includes('--show-object-format')) {
+          // git has started in the directory of the read; hold its answer.
+          reading();
+          await gate;
+        }
+        return result;
+      };
+      const repo = new GitRepositoryService({ plumbing: new GitPlumbing({ cwd: '.', runner }) });
+
+      process.chdir(sha1.repoPath);
+      const update = repo.updateRef({ ref: 'refs/heads/main', newSha: target.slice(0, 40) });
+      await started;
+      process.chdir(sha256.repoPath);
+      release();
+      await update.catch(() => {});
+
+      expect(gitOutside(sha256.repoPath, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']).code).not.toBe(0);
+      expect(gitOutside(sha1.repoPath, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']).code).not.toBe(0);
+      const [[, readIn], ...rest] = cwds;
+      for (const [, cwd] of rest) {
+        expect(cwd).toBe(readIn);
+      }
+    });
+
+    it('writes a tree in the repository whose format it checked, if the process moves meanwhile', async () => {
+      const sha1 = await repository('sha1');
+      const sha256 = await repository('sha256');
+      const blob = await sha1.writer.execute({ args: ['hash-object', '-w', '--stdin'], input: 'content' });
+      const ports = ShellRunnerFactory.createPorts();
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      let reading;
+      const started = new Promise((resolve) => {
+        reading = resolve;
+      });
+      const runner = async (options) => {
+        const result = await ports.runner(options);
+        if (options.args.includes('--show-object-format')) {
+          reading();
+          await gate;
+        }
+        return result;
+      };
+      const persistence = new GitPersistenceService({ plumbing: new GitPlumbing({ cwd: '.', runner }) });
+      const tree = new GitTree(null, [new GitTreeEntry({ mode: '100644', sha: blob, path: 'f.txt' })]);
+
+      process.chdir(sha1.repoPath);
+      const written = persistence.writeTree(tree);
+      await started;
+      process.chdir(sha256.repoPath);
+      release();
+      const sha = await written;
+
+      expect(sha.format).toBe('sha1');
+      expect(gitOutside(sha1.repoPath, ['ls-tree', sha.toString()]).stdout).toBe(`100644 blob ${blob}\tf.txt`);
+    });
   });
 
   describe('ids changed while the format is read', () => {
