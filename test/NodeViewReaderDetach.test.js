@@ -258,12 +258,12 @@ describe('a flowing Node output view whose reader detaches', () => {
     await view.drained;
   });
 
-  it('resumes only once: a prepended reader that pauses the view keeps it paused when another data reader joins', async () => {
+  it('resumes only once: a view paused by its caller after a prepended reader resumed it stays paused when another data reader joins', async () => {
     const { view } = await detachedHalfway();
     const got = [];
 
     view.stream.prependListener('data', (chunk) => got.push(chunk));
-    // The resume is scheduled, not yet run, so the reader's pause wins.
+    // The resume is scheduled, not yet run, so the caller's pause, made outside any listener, wins.
     view.stream.pause();
     view.stream.on('data', (chunk) => got.push(chunk));
     await settle();
