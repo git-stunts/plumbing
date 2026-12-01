@@ -4,13 +4,9 @@
 
 import ProcessSignalHost from './ProcessSignalHost.js';
 import DenoSignalHost from './adapters/deno/DenoSignalHost.js';
+import { TERMINATING_SIGNALS, signalHandlerDeclared } from './SignalOwnership.js';
 
-/**
- * The signals a terminal or a supervisor uses to end a process. Each child
- * process leads its own process group (git-stunts/plumbing#29), so a Ctrl-C
- * delivered to the parent's foreground group no longer reaches it.
- */
-export const TERMINATING_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+export { TERMINATING_SIGNALS };
 
 /**
  * Holds every resource plumbing owns that must not outlive the process: the
@@ -110,8 +106,11 @@ export default class LiveResourceRegistry {
     }
     // The listener is installed first (prependListener), so an application's
     // own listener, even one added with once(), is still registered here.
-    // Another listener means the application chose what this signal does.
-    if (!this._host.othersListen(signal, this._signalHandlers.get(signal))) {
+    // Another listener, or a declaration (declareSignalHandler), means the
+    // application chose what this signal does.
+    const applicationHandles =
+      signalHandlerDeclared(signal) || this._host.othersListen(signal, this._signalHandlers.get(signal));
+    if (!applicationHandles) {
       this._resources.clear();
       this._unlisten();
       this._host.raise(signal);

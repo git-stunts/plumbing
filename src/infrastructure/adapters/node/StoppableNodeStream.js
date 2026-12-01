@@ -15,7 +15,9 @@ import { DEFAULT_MAX_BUFFER_SIZE } from '../../../ports/RunnerOptionsSchema.js';
  *   Beyond that the view is destroyed with `UnreadOutputLimitError` and the
  *   rest of the pipe is read and discarded, so the process still finishes.
  * - While someone reads it, the pipe is paused whenever the view is full, as an
- *   operating-system pipe would be.
+ *   operating-system pipe would be. When the last reader removes its `data`
+ *   or `readable` listener, the pipe resumes and the rest of the output is
+ *   kept as for nobody reading, up to `maxUnreadBytes`.
  * - `stop()` ends the view cleanly, after the bytes already passed through, and
  *   destroys the pipe, so a pipe held open by a helper never holds the caller.
  *   Destroying the pipe itself would surface to a reader as a premature close.
@@ -38,7 +40,8 @@ export default class StoppableNodeStream {
     this.stream = new PassThrough();
     // A view that fails while nobody reads it reports the error to its next
     // reader, not as an uncaught 'error' event.
-    this.stream.on('error', () => {});
+    this._ignoreError = () => {};
+    this.stream.on('error', this._ignoreError);
     /** Settles when the pipe has closed. */
     this.drained = new Promise((resolve) => {
       if (source.closed || source.destroyed) {
@@ -57,13 +60,23 @@ export default class StoppableNodeStream {
     // A source destroyed without 'end' or 'error' still ends the view, so a
     // reader is never left waiting on a pipe that has gone.
     source.once('close', () => this._endView());
-    this.stream.once('close', () => {
+    // A reader that leaves while the pipe is paused for it would hold the pipe
+    // paused for good: 'drain' needs a reader (git-stunts/plumbing#35).
+    // Streams on Node 20 do not emit 'removeListener', so the view's own
+    // removal methods are wrapped instead; once() removes through them too.
+    this._onDrain = null;
+    // Set when the view was paused because its last flowing reader left; the
+    // next data reader resumes it.
+    this._pausedForNobody = false;
+    this._onViewClose = () => {
       if (!this._viewEnded) {
         // The reader abandoned the view.
         this._viewEnded = true;
         this._release();
       }
-    });
+    };
+    this.stream.once('close', this._onViewClose);
+    this._watchReaders();
   }
 
   /**
@@ -91,9 +104,13 @@ export default class StoppableNodeStream {
     }
     const view = this.stream;
     if (this._reading()) {
-      if (!view.write(chunk)) {
+      if (!view.write(chunk) && !this._onDrain) {
         this._source.pause();
-        view.once('drain', () => this._source.resume());
+        this._onDrain = () => {
+          this._onDrain = null;
+          this._source.resume();
+        };
+        view.once('drain', this._onDrain);
       }
       return;
     }
@@ -102,6 +119,91 @@ export default class StoppableNodeStream {
       return;
     }
     view.write(chunk);
+  }
+
+  /**
+   * Watches readers come and go on the view. Streams on Node 20 do not emit
+   * 'removeListener', so the view's own methods are wrapped; once() adds and
+   * removes through them too.
+   *
+   * - After a `data` or `readable` listener is removed, `_readerLeft()` runs.
+   * - `removeAllListeners()` keeps plumbing's own listeners: the `error`
+   *   listener that stops a failed view from becoming an uncaught error, the
+   *   `close` listener that releases the pipe, and a pending `drain`.
+   * - A `data` listener added to a view paused for nobody resumes it, as it
+   *   would a view nobody had read yet.
+   * @private
+   */
+  _watchReaders() {
+    const view = this.stream;
+    const { on, removeListener, removeAllListeners } = view;
+    const watched = (event) => event === undefined || event === 'data' || event === 'readable';
+    view.removeListener = (event, listener) => {
+      removeListener.call(view, event, listener);
+      if (watched(event)) {
+        this._readerLeft();
+      }
+      return view;
+    };
+    view.off = view.removeListener;
+    view.removeAllListeners = (...args) => {
+      removeAllListeners.apply(view, args);
+      this._restoreOwnListeners();
+      if (watched(args[0])) {
+        this._readerLeft();
+      }
+      return view;
+    };
+    view.on = (event, listener) => {
+      on.call(view, event, listener);
+      if (event === 'data' && this._pausedForNobody) {
+        this._pausedForNobody = false;
+        view.resume();
+      }
+      return view;
+    };
+    view.addListener = view.on;
+  }
+
+  /**
+   * Puts back plumbing's own view listeners that `removeAllListeners()` took.
+   * @private
+   */
+  _restoreOwnListeners() {
+    const view = this.stream;
+    const has = (event, listener) => view.rawListeners(event).some((l) => l === listener || l.listener === listener);
+    if (!has('error', this._ignoreError)) {
+      view.on('error', this._ignoreError);
+    }
+    if (!has('close', this._onViewClose)) {
+      view.once('close', this._onViewClose);
+    }
+    if (this._onDrain && !has('drain', this._onDrain)) {
+      view.once('drain', this._onDrain);
+    }
+  }
+
+  /**
+   * Runs after a reader removed a listener. When no reader is left, a view
+   * still flowing is paused, so output is not emitted to nobody, and a pipe
+   * paused for the reader is resumed. The rest of the output then goes to the
+   * bounded buffer, as output nobody reads does.
+   * @private
+   */
+  _readerLeft() {
+    const view = this.stream;
+    if (view.destroyed || view.listenerCount('data') > 0 || view.listenerCount('readable') > 0) {
+      return;
+    }
+    if (view.readableFlowing === true) {
+      view.pause();
+      this._pausedForNobody = true;
+    }
+    if (this._onDrain) {
+      view.off('drain', this._onDrain);
+      this._onDrain = null;
+      this._source.resume();
+    }
   }
 
   /** @private */
