@@ -2,7 +2,11 @@
  * @fileoverview GitPlumbing - The primary domain service for Git plumbing operations
  */
 
-import { RunnerOptionsSchema, DEFAULT_MAX_BUFFER_SIZE } from './src/ports/RunnerOptionsSchema.js';
+import {
+  RunnerOptionsSchema,
+  DEFAULT_COMMAND_TIMEOUT,
+  DEFAULT_MAX_BUFFER_SIZE,
+} from './src/ports/RunnerOptionsSchema.js';
 import { SessionRunnerOptionsSchema } from './src/ports/SessionRunnerOptionsSchema.js';
 import { SESSION_ISOLATION } from './src/ports/CommandSessionRunnerPort.js';
 
@@ -11,6 +15,7 @@ import GitSha from './src/domain/value-objects/GitSha.js';
 import GitRef from './src/domain/value-objects/GitRef.js';
 import GitSignature from './src/domain/value-objects/GitSignature.js';
 import CommandRetryPolicy from './src/domain/value-objects/CommandRetryPolicy.js';
+import GitChangedFile from './src/domain/value-objects/GitChangedFile.js';
 import GitMergeResult from './src/domain/value-objects/GitMergeResult.js';
 
 // Entities
@@ -31,6 +36,7 @@ import ExecutionOrchestrator from './src/domain/services/ExecutionOrchestrator.j
 import GitBinaryChecker from './src/domain/services/GitBinaryChecker.js';
 import GitCommandBuilder from './src/domain/services/GitCommandBuilder.js';
 import GitPersistenceService from './src/domain/services/GitPersistenceService.js';
+import GitDiffTreeDecoder from './src/domain/services/GitDiffTreeDecoder.js';
 
 // Infrastructure
 import GitStream from './src/infrastructure/GitStream.js';
@@ -47,6 +53,33 @@ import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
  * git 2.43.0 carries the fix (git commit e95bafc52f).
  */
 const MERGE_TREE_MIN_GIT = Object.freeze([2, 43]);
+
+const CHANGED_FILES = 'GitPlumbing.changedFiles';
+
+/** The global `--attr-source` option arrived in git 2.41. */
+const CHANGED_FILES_MIN_GIT = Object.freeze([2, 41]);
+
+/**
+ * Accepts a GitSha or a string that is one.
+ * @param {string} name
+ * @param {unknown} value
+ * @returns {GitSha}
+ */
+function commitArgument(name, value) {
+  if (value instanceof GitSha) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    try {
+      return GitSha.from(value);
+    } catch {
+      // Reported below with the argument's name.
+    }
+  }
+  throw new InvalidArgumentError(`${name} must be a commit id (GitSha)`, CHANGED_FILES, {
+    [name]: value,
+  });
+}
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -76,6 +109,7 @@ export {
   GitSha,
   GitRef,
   GitSignature,
+  GitChangedFile,
   GitBlob,
   GitTree,
   GitPersistenceService,
@@ -414,15 +448,7 @@ export default class GitPlumbing {
         allowUnrelatedHistories,
       });
     }
-    if (typeof this.sessionRunner !== 'function') {
-      throw new UnsupportedCapabilityError('duplex command sessions', operation);
-    }
-    // Fail closed: a runner that ignored the isolation would merge with the
-    // user's configuration and attributes and say nothing.
-    const capabilities = this.sessionRunner.capabilities;
-    if (!Array.isArray(capabilities) || !capabilities.includes(SESSION_ISOLATION)) {
-      throw new UnsupportedCapabilityError('isolated sessions', operation);
-    }
+    this._requireIsolatedSessions(operation);
 
     await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
     const [objectDirectory, objectFormat, shallow] = (
@@ -530,6 +556,186 @@ export default class GitPlumbing {
     return await this.executeStream({
       args: ['prune', '--dry-run', '--verbose', '--no-progress', `--expire=${expiry}`],
     });
+  }
+
+  /**
+   * Lists the files changed between two commits: each file's status, modes,
+   * object ids and line counts, from one isolated
+   * `git --attr-source=<attributesFrom> diff-tree -r -z --raw --numstat`.
+   *
+   * The answer depends only on the two commits and the committed attributes
+   * of `attributesFrom`: git runs with no global or system configuration, no
+   * system attributes, a plumbing-owned git directory in place of the
+   * repository's (so its configuration, `info/attributes` and working tree are
+   * not read), `core.attributesFile` and `core.bigFileThreshold` pinned, and
+   * `-l0`, so no rename limit applies.
+   *
+   * @param {Object} options
+   * @param {GitSha|string} options.base
+   * @param {GitSha|string} options.head
+   * @param {boolean} [options.renames=true] - `-M -l0`, or `--no-renames`.
+   * @param {GitSha|string} [options.attributesFrom=head] - Commit whose committed .gitattributes apply.
+   * @param {number} [options.maxBytes=DEFAULT_MAX_BUFFER_SIZE] - Bytes of git output retained.
+   * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of git's process.
+   * @returns {Promise<GitChangedFile[]>}
+   */
+  async changedFiles({
+    base,
+    head,
+    renames = true,
+    attributesFrom,
+    maxBytes = DEFAULT_MAX_BUFFER_SIZE,
+    timeout = DEFAULT_COMMAND_TIMEOUT,
+  } = {}) {
+    const from = commitArgument('base', base);
+    const to = commitArgument('head', head);
+    const attributes = attributesFrom === undefined ? to : commitArgument('attributesFrom', attributesFrom);
+    if (typeof renames !== 'boolean') {
+      throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
+    }
+    for (const [name, value] of Object.entries({ maxBytes, timeout })) {
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new InvalidArgumentError(`${name} must be a positive integer`, CHANGED_FILES, { [name]: value });
+      }
+    }
+    this._requireIsolatedSessions(CHANGED_FILES);
+    await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);
+    const [objectDirectory, objectFormat] = (
+      await this.execute({
+        args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
+      })
+    ).split('\n');
+    if (objectFormat !== 'sha1') {
+      throw new UnsupportedCapabilityError(`changedFiles in ${objectFormat} repositories`, CHANGED_FILES, {
+        objectFormat,
+      });
+    }
+    // git ignores an --attr-source that names no object, and would mark
+    // binaries by no attributes at all.
+    await this._requireObject(attributes, CHANGED_FILES);
+
+    const args = [
+      `--attr-source=${attributes}`,
+      'diff-tree',
+      '-r',
+      '-z',
+      '--raw',
+      '--numstat',
+      '--no-abbrev',
+      ...(renames ? ['-M', '-l0'] : ['--no-renames']),
+      from.toString(),
+      to.toString(),
+    ];
+    const directory = await IsolatedGitDirectory.create();
+    let output;
+    let result;
+    try {
+      const session = await this._openSession({
+        args,
+        timeout,
+        isolation: { gitDir: directory.path, objectDirectory },
+      });
+      await session.closeInput().catch(() => {});
+      try {
+        output = await session.stdout.collect({ maxBytes });
+      } catch (error) {
+        session.terminate();
+        await session.finished.catch(() => {});
+        if (!/^Buffer limit exceeded/u.test(error?.message ?? '')) {
+          throw error;
+        }
+        throw new GitPlumbingError('git diff-tree output exceeds maxBytes', CHANGED_FILES, {
+          code: 'OUTPUT_LIMIT_EXCEEDED',
+          args,
+          maxBytes,
+          originalError: error,
+        });
+      }
+      result = await session.finished;
+    } finally {
+      await directory.dispose();
+    }
+    await this._diffTreeOutcome(result, args, [from, to]);
+    return GitDiffTreeDecoder.decode(output);
+  }
+
+  /**
+   * Refuses a session runner that cannot isolate a session from user
+   * configuration: one that ignored the isolation would answer from the
+   * user's configuration and attributes and say nothing.
+   * @param {string} operation
+   * @private
+   */
+  _requireIsolatedSessions(operation) {
+    if (typeof this.sessionRunner !== 'function') {
+      throw new UnsupportedCapabilityError('duplex command sessions', operation);
+    }
+    const capabilities = this.sessionRunner.capabilities;
+    if (!Array.isArray(capabilities) || !capabilities.includes(SESSION_ISOLATION)) {
+      throw new UnsupportedCapabilityError('isolated sessions', operation);
+    }
+  }
+
+  /**
+   * Refuses an object the repository does not hold.
+   * @param {GitSha} oid
+   * @param {string} operation
+   * @private
+   */
+  async _requireObject(oid, operation) {
+    const { status } = await this.executeWithStatus({ args: ['cat-file', '-e', oid.toString()] });
+    if (status !== 0) {
+      throw new GitObjectMissingError(oid.toString(), operation);
+    }
+  }
+
+  /**
+   * Turns a diff-tree completion into its failure, if it is one. git's stderr
+   * is never dropped: a successful run that wrote any is a failure too.
+   * @param {Object} result
+   * @param {string[]} args
+   * @param {GitSha[]} commits
+   * @private
+   */
+  async _diffTreeOutcome(result, args, commits) {
+    const stderr = result.stderr ?? '';
+    if (result.timedOut) {
+      throw new GitPlumbingError('git diff-tree timed out', CHANGED_FILES, {
+        code: 'COMMAND_TIMED_OUT',
+        args,
+        stderr,
+        timedOut: true,
+      });
+    }
+    if (result.code !== 0) {
+      const named = /(?:bad object|unable to read(?: tree \()?) ?([0-9a-f]{40})/u.exec(stderr)?.[1];
+      for (const oid of named ? [named] : commits.map(String)) {
+        const { status } = await this.executeWithStatus({ args: ['cat-file', '-e', oid] });
+        if (status !== 0) {
+          throw new GitObjectMissingError(oid, CHANGED_FILES, { args, stderr, exitCode: result.code });
+        }
+      }
+      throw new GitPlumbingError(`git diff-tree failed: ${stderr.trim()}`, CHANGED_FILES, {
+        code: 'GIT_DIFF_TREE_FAILED',
+        args,
+        stderr,
+        exitCode: result.code,
+      });
+    }
+    if (/rename detection was skipped|diff\.renameLimit/u.test(stderr)) {
+      throw new GitPlumbingError('git skipped rename detection', CHANGED_FILES, {
+        code: 'RENAME_DETECTION_SKIPPED',
+        args,
+        stderr,
+      });
+    }
+    if (stderr !== '') {
+      throw new GitPlumbingError(`git diff-tree warned: ${stderr.trim()}`, CHANGED_FILES, {
+        code: 'GIT_STDERR_WARNING',
+        args,
+        stderr,
+      });
+    }
   }
 
   /**
