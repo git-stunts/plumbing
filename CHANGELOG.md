@@ -12,6 +12,7 @@ command or session completes and what a timeout reports.
 
 ### Added
 
+- **Declaring a signal handler plumbing cannot see**: `declareSignalHandler(signal)` declares that the application handles `SIGINT`, `SIGTERM` or `SIGHUP` itself, for a listener plumbing cannot see, such as one a Deno application added before plumbing was loaded. While the declaration stands, plumbing passes the signal on to running commands but neither raises it again nor, on Deno, exits the process. It returns a function that withdraws the declaration; withdrawing twice is harmless. Any other signal throws `InvalidArgumentError`. Declarations are shared by every copy of plumbing in the process (git-stunts/plumbing#35).
 - **Typed changed-files read**: `changedFiles({ base, head, renames, attributesFrom })`
   returns one validated `GitChangedFile` per file changed between two
   commits, from one isolated
