@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **BREAKING**: An empty or whitespace-only answer to `git rev-parse --show-object-format` is no longer read as a SHA-1 repository. No git prints nothing: git 2.29 and later print `sha1` or `sha256`, and older git prints the option back, which is still read as `sha1`. An empty answer comes from a custom runner or `plumbing` object that returns `''` for calls it does not handle, and reading it as `sha1` and remembering it let a 40-digit id through to git in a SHA-256 repository, where git expands it as an abbreviation. `updateRef()`, `writeTree()` and `writeCommit()` now refuse it with an `UnsupportedCapabilityError`, run no write, and read the format again on the next call. A custom runner that relied on `''` meaning SHA-1 must answer `sha1` (git-stunts/plumbing#47).
+- **BREAKING**: An empty or whitespace-only answer to `git rev-parse --show-object-format` is no longer read as a SHA-1 repository. No git prints nothing: git 2.29 and later print `sha1` or `sha256`, and older git prints the option back, which is still read as `sha1`. An empty answer comes from a custom runner or `plumbing` object that returns `''` for calls it does not handle, and reading it as `sha1` and remembering it let a 40-digit id through to git in a SHA-256 repository, where git expands it as an abbreviation. `updateRef()`, and `writeTree()` and `writeCommit()` given object ids, now refuse it with an `UnsupportedCapabilityError`, run no write, and read the format again on the next call. A custom runner that relied on `''` meaning SHA-1 must answer the repository's format, `sha1` or `sha256`, or let git answer (git-stunts/plumbing#47).
 
 ## [4.0.0-rc.1] - 2026-12-01
 
