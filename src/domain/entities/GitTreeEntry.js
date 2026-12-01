@@ -6,6 +6,7 @@ import GitSha from '../value-objects/GitSha.js';
 import GitFileMode from '../value-objects/GitFileMode.js';
 import ValidationError from '../errors/ValidationError.js';
 import { GitTreeEntrySchema } from '../schemas/GitTreeEntrySchema.js';
+import { GitTreePathSchema } from '../schemas/GitTreePathSchema.js';
 
 /**
  * @typedef {import('../schemas/GitTreeEntrySchema.js').GitTreeEntry} GitTreeEntryData
@@ -40,6 +41,26 @@ export default class GitTreeEntry {
     this.mode = mode instanceof GitFileMode ? mode : new GitFileMode(result.data.mode);
     this.sha = sha instanceof GitSha ? sha : GitSha.from(result.data.sha);
     this.path = result.data.path;
+  }
+
+  /**
+   * Refuses a path that cannot name a tree entry: an empty one, or one holding
+   * a newline or a NUL byte, which `git mktree` would read as the end of the
+   * entry (git-stunts/plumbing#84).
+   * @param {unknown} path
+   * @param {string} operation - The operation to name in the error.
+   * @param {number} index - The entry's position, for the error's details.
+   * @throws {ValidationError}
+   */
+  static assertPath(path, operation, index) {
+    const result = GitTreePathSchema.safeParse(path);
+    if (!result.success) {
+      throw new ValidationError(
+        `Invalid tree entry path: ${result.error.issues[0].message}`,
+        operation,
+        { index, path, errors: result.error.issues }
+      );
+    }
   }
 
   /**

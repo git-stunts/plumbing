@@ -46,10 +46,18 @@ export default class GitRepositoryService {
     committer, 
     parents, 
     files, 
-    concurrency = 10 
+    concurrency = 10
   }) {
+    // Every path is read once and checked before any blob is written, so a
+    // path the tree would refuse starts no git at all, and the path checked is
+    // the path written (git-stunts/plumbing#84).
+    const remainingFiles = Array.from(files, (file, index) => {
+      const { path, content, mode } = file;
+      GitTreeEntry.assertPath(path, 'GitRepositoryService.createCommitFromFiles', index);
+      return { path, content, mode };
+    });
+
     const entries = [];
-    const remainingFiles = [...files];
     
     // Concurrency limit for writing blobs
     const processBatch = async () => {
