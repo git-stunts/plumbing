@@ -5,6 +5,7 @@ import SessionTerminatedError from '../../domain/errors/SessionTerminatedError.j
 import UnsupportedCapabilityError from '../../domain/errors/UnsupportedCapabilityError.js';
 import GitSha from '../../domain/value-objects/GitSha.js';
 import GitMergeResult from '../../domain/value-objects/GitMergeResult.js';
+import GitObjectFormat from '../../domain/services/GitObjectFormat.js';
 import { DEFAULT_MAX_BUFFER_SIZE } from '../../ports/RunnerOptionsSchema.js';
 import ByteReader from '../ByteReader.js';
 
@@ -318,7 +319,7 @@ function buildBatch(pairs, objectFormat) {
   const lines = pairs.map((pair, index) => {
     const ours = commitId(pair?.ours, `pairs[${index}].ours`, OPERATION);
     const theirs = commitId(pair?.theirs, `pairs[${index}].theirs`, OPERATION);
-    requireObjectFormat(
+    GitObjectFormat.require(
       [
         [`pairs[${index}].ours`, ours],
         [`pairs[${index}].theirs`, theirs],
@@ -350,30 +351,4 @@ export function commitId(value, name, operation) {
     }
   }
   throw new InvalidArgumentError(`${name} must be a commit id (GitSha)`, operation, { [name]: value });
-}
-
-/**
- * Refuses ids that are not all of one object format, and, when the
- * repository's format is known, ids of the other format, before git sees any
- * of them: git would report such an id as a bad object, not a mismatch.
- * @param {Array<[string, GitSha|string]>} named - Each id with its argument's name.
- * @param {'sha1'|'sha256'|null} objectFormat - The repository's, or `null` before it is read.
- * @param {string} operation
- */
-export function requireObjectFormat(named, objectFormat, operation) {
-  if (named.length === 0) {
-    return;
-  }
-  const [firstName, firstId] = named[0];
-  const expected = objectFormat ?? GitSha.from(`${firstId}`).format;
-  for (const [name, id] of named) {
-    const format = GitSha.from(`${id}`).format;
-    if (format !== expected) {
-      const reason =
-        objectFormat === null
-          ? `${name} is a ${format} object id and ${firstName} a ${expected} one`
-          : `${name} is a ${format} object id, but the repository uses ${expected}`;
-      throw new InvalidArgumentError(reason, operation, { [name]: `${id}`, format, expected });
-    }
-  }
 }

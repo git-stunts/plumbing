@@ -37,6 +37,16 @@ export default class GitTree {
 
     this.sha = sha instanceof GitSha ? sha : (result.data.sha ? GitSha.from(result.data.sha) : null);
     this._entries = entries.map((e, i) => (e instanceof GitTreeEntry ? e : new GitTreeEntry(result.data.entries[i])));
+    // A repository has one object format, so a tree names ids of one format
+    // (git-stunts/plumbing#34).
+    const formats = new Set([this.sha, ...this._entries.map(e => e.sha)].filter(Boolean).map(id => id.format));
+    if (formats.size > 1) {
+      throw new ValidationError(
+        'A tree names object ids of one format, SHA-1 or SHA-256, not both',
+        'GitTree.constructor',
+        { formats: [...formats] }
+      );
+    }
   }
 
   /**
@@ -68,11 +78,13 @@ export default class GitTree {
   }
 
   /**
-   * Creates an empty GitTree
+   * Creates the empty GitTree of an object format.
+   * @param {'sha1'|'sha256'} [format='sha1']
    * @returns {GitTree}
+   * @throws {ValidationError} For a format git does not have.
    */
-  static empty() {
-    return new GitTree(GitSha.EMPTY_TREE, []);
+  static empty(format = 'sha1') {
+    return new GitTree(GitSha.emptyTree(format), []);
   }
 
   /**

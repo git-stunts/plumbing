@@ -9,6 +9,7 @@ import GitTree from '../entities/GitTree.js';
 import GitCommit from '../entities/GitCommit.js';
 import InvalidArgumentError from '../errors/InvalidArgumentError.js';
 import EnvironmentPolicy from './EnvironmentPolicy.js';
+import GitObjectFormat from './GitObjectFormat.js';
 
 /**
  * GitPersistenceService implements the persistence logic for Git entities.
@@ -71,6 +72,13 @@ export default class GitPersistenceService {
       throw new InvalidArgumentError('Expected instance of GitTree', 'GitPersistenceService.writeTree');
     }
 
+    await GitObjectFormat.check(
+      this.plumbing,
+      tree.entries.map((entry, index) => [`entries[${index}].sha`, entry.sha]),
+      'writeTree',
+      'GitPersistenceService.writeTree'
+    );
+
     const input = tree.toMktreeFormat();
     const args = GitCommandBuilder.mktree().build();
 
@@ -91,6 +99,13 @@ export default class GitPersistenceService {
     if (!(commit instanceof GitCommit)) {
       throw new InvalidArgumentError('Expected instance of GitCommit', 'GitPersistenceService.writeCommit');
     }
+
+    await GitObjectFormat.check(
+      this.plumbing,
+      [['treeSha', commit.treeSha], ...commit.parents.map((parent, index) => [`parents[${index}]`, parent])],
+      'writeCommit',
+      'GitPersistenceService.writeCommit'
+    );
 
     // Git commit-tree syntax: git commit-tree <tree> [(-p <parent>)...]
     const builder = GitCommandBuilder.commitTree()

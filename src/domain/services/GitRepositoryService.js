@@ -5,6 +5,7 @@
 import GitSha from '../value-objects/GitSha.js';
 import GitCommandBuilder from './GitCommandBuilder.js';
 import GitPersistenceService from './GitPersistenceService.js';
+import GitObjectFormat from './GitObjectFormat.js';
 import GitBlob from '../entities/GitBlob.js';
 import GitTree from '../entities/GitTree.js';
 import GitTreeEntry from '../entities/GitTreeEntry.js';
@@ -151,6 +152,14 @@ export default class GitRepositoryService {
   async updateRef({ ref, newSha, oldSha }) {
     const gitNewSha = newSha instanceof GitSha ? newSha : GitSha.from(newSha);
     const gitOldSha = oldSha ? (oldSha instanceof GitSha ? oldSha : GitSha.from(oldSha)) : null;
+    // update-ref would expand a 40-digit id as an abbreviation in a SHA-256
+    // repository (git-stunts/plumbing#34).
+    await GitObjectFormat.check(
+      this.plumbing,
+      [['newSha', gitNewSha], ...(gitOldSha ? [['oldSha', gitOldSha]] : [])],
+      'updateRef',
+      'GitRepositoryService.updateRef'
+    );
 
     const args = GitCommandBuilder.updateRef()
       .arg(ref)
