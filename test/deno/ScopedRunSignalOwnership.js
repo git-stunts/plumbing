@@ -8,10 +8,10 @@
 // itself must keep running rather than be exited by plumbing.
 import { fileURLToPath } from 'node:url';
 
-const fixture = fileURLToPath(new URL('../support/scoped-sigint.js', import.meta.url));
+const support = (name) => fileURLToPath(new URL(`../support/${name}`, import.meta.url));
 
 /** Starts the fixture, waits for its "ready" line, sends it SIGINT, and returns its exit code and report. */
-async function interrupt(mode) {
+async function interrupt(mode, fixture = support('scoped-sigint.js')) {
   const child = new Deno.Command(Deno.execPath(), {
     args: ['run', '--allow-read', '--allow-env', '--allow-run=sh', fixture, mode],
     stdout: 'piped',
@@ -43,6 +43,23 @@ describe('Deno with a scoped --allow-run and its own SIGINT listener', () => {
 
   it('is not exited by plumbing when its listener removes itself as it runs', async () => {
     const { code, lines } = await interrupt('once');
+
+    expect(code).toBe(0);
+    expect(lines[0]).toBe('ready');
+    expect(JSON.parse(lines[1])).toEqual({ handled: 1, signal: 'SIGINT' });
+  });
+});
+
+describe('Deno with a scoped --allow-run and a SIGINT listener added before plumbing loaded', () => {
+  it('is exited by plumbing, which cannot see the listener, when the application does not declare it', async () => {
+    const { code, lines } = await interrupt('undeclared', support('scoped-sigint-early.js'));
+
+    expect(lines).toEqual(['ready']);
+    expect(code).toBe(130);
+  });
+
+  it('is not exited by plumbing when the application declares it with declareSignalHandler()', async () => {
+    const { code, lines } = await interrupt('declare', support('scoped-sigint-early.js'));
 
     expect(code).toBe(0);
     expect(lines[0]).toBe('ready');
