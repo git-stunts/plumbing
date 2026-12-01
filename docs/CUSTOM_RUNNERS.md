@@ -81,7 +81,7 @@ The built-in runners keep to these rules:
   `--allow-run`. With a scoped one, such as `--allow-run=git`, Deno refuses it:
   the leader alone is signalled and the result carries `groupSignalError` (a
   `NotCapable` error), so helpers can outlive a deadline. Re-raising a signal
-  needs it too; without it plumbing exits with `128 + signal number` instead, but only when the application has no listener of its own for the signal and has not declared one.
+  needs it too; without it plumbing exits with `128 + signal number` instead. It does not do so when the application has a listener plumbing can see, or has declared one. A listener plumbing cannot see does not stop it: one added before plumbing was loaded, or any listener on a frozen or read-only Deno namespace. Declare such a listener with `declareSignalHandler(signal)`.
 
 ## Example: Implementing an SSH Runner
 
