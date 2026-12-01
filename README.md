@@ -132,9 +132,34 @@ dropped: a git that says rename detection was skipped fails with
 the exact bytes git named, as a fresh copy on every read. The output is bounded
 by `maxBytes` (default 10 MiB; past it, `OUTPUT_LIMIT_EXCEEDED`) and git's
 process by `timeout` (default 120 s). It needs git 2.41 or later
-(`--attr-source`), a SHA-1 repository, and a session runner that declares the
-`isolation` capability; anything else is an `UnsupportedCapabilityError`.
+(`--attr-source`) and a session runner that declares the `isolation`
+capability; anything else is an `UnsupportedCapabilityError`. It answers in
+SHA-1 and SHA-256 repositories alike (see
+[SHA-1 and SHA-256 Repositories](#sha-1-and-sha-256-repositories)).
 Working-tree diffs, patches and pathspecs are not offered.
+
+### SHA-1 and SHA-256 Repositories
+
+git names objects with 40 hex digits in a SHA-1 repository and 64 in a
+SHA-256 one (`git init --object-format=sha256`). `GitSha` holds either, and
+reports which from its length; every value built on it (`GitCommit`,
+`GitTree`, `GitTreeEntry`, `GitBlob`, `GitChangedFile`, `GitMergeResult`)
+holds either:
+
+```javascript
+const sha = GitSha.from(commitId);
+sha.format; // 'sha1' or 'sha256'
+GitSha.emptyTree('sha256'); // 6ef19b41…decc5321
+```
+
+`changedFiles()` and `openMergeTreeSession()` read the repository's format
+once (`git rev-parse --show-object-format`) and refuse an id of the other
+format with an `InvalidArgumentError` that names both formats, before git sees
+it; ids of two formats in one call are refused before any git runs.
+`GitSha.EMPTY_TREE`, `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH` and
+`plumbing.emptyTree` stay SHA-1 for compatibility; use
+`GitSha.emptyTree(format)` where the repository may be SHA-256. Repositories
+with `compatObjectFormat` (both kinds of id at once) are not supported.
 
 ### Persistent Git Protocol Sessions
 
@@ -233,8 +258,8 @@ default).
 The session needs git 2.43 or later, read from `git --version`.
 `merge-tree --stdin` arrived in git 2.39 and the global `--attr-source` option
 in git 2.41, but git 2.41 and 2.42 crash when the two are combined; git 2.43.0
-carries the fix (git commit e95bafc52f). It also needs a SHA-1 repository that
-is neither a shallow clone nor a partial clone (a promisor remote or
+carries the fix (git commit e95bafc52f). It also needs a repository, SHA-1 or
+SHA-256, that is neither a shallow clone nor a partial clone (a promisor remote or
 `extensions.partialClone`), because the plumbing-owned git directory has no
 `shallow` file and no remotes, and a session runner that declares the
 `isolation` capability. Anything else is an `UnsupportedCapabilityError` at

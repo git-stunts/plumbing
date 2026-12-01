@@ -51,7 +51,7 @@ const largeOutput = await git.execute({
 ```javascript
 import { GitSha } from '@git-stunts/plumbing';
 
-// Validate a SHA-1 hash (throws if invalid)
+// Validate a SHA-1 (40-digit) or SHA-256 (64-digit) object id (throws if invalid)
 const sha = GitSha.from('4b825dc642cb6eb9a060e54bf8d69288fbee4904');
 
 if (sha.isEmptyTree()) {
