@@ -54,7 +54,7 @@ function recordingPlumbing(repoPath) {
   return { git: new GitPlumbing({ cwd: repoPath, runner, sessionRunner }), calls };
 }
 
-describe.each(['sha1', 'sha256'])('tree entry paths in a %s repository', (format) => {
+for (const format of ['sha1', 'sha256']) describe(`tree entry paths in a ${format} repository`, () => {
   let repoPath;
   let blobId;
   let otherId;
@@ -72,6 +72,10 @@ describe.each(['sha1', 'sha256'])('tree entry paths in a %s repository', (format
 
   // A gitlink names a commit git need not have, so mktree takes any id for it.
   const injected = () => `a\n160000 commit ${'c'.repeat(blobId.length)}\tsmuggled`;
+  const UNSAFE = [
+    ['a newline', () => injected()],
+    ['a NUL byte', () => 'a\0b'],
+  ];
 
   it('refuses a path with a newline before git runs, so no entry is smuggled in', async () => {
     const { git, calls } = recordingPlumbing(repoPath);
@@ -95,10 +99,7 @@ describe.each(['sha1', 'sha256'])('tree entry paths in a %s repository', (format
     expect(calls).toEqual([]);
   });
 
-  it.each([
-    ['a newline', () => injected()],
-    ['a NUL byte', () => 'a\0b'],
-  ])('refuses %s written into an entry after it was built, before git runs', async (_name, unsafePath) => {
+  for (const [name, unsafePath] of UNSAFE) it(`refuses ${name} written into an entry after it was built, before git runs`, async () => {
     const { git, calls } = recordingPlumbing(repoPath);
     const persistence = new GitPersistenceService({ plumbing: git });
     const entry = new GitTreeEntry({ mode: '100644', sha: blobId, path: 'a' });
@@ -109,10 +110,7 @@ describe.each(['sha1', 'sha256'])('tree entry paths in a %s repository', (format
     expect(calls).toEqual([]);
   });
 
-  it.each([
-    ['a newline', () => injected()],
-    ['a NUL byte', () => 'a\0b'],
-  ])('createCommitFromFiles refuses a file path with %s before git runs', async (_name, unsafePath) => {
+  for (const [name, unsafePath] of UNSAFE) it(`createCommitFromFiles refuses a file path with ${name} before git runs`, async () => {
     const { git, calls } = recordingPlumbing(repoPath);
     const repo = new GitRepositoryService({ plumbing: git });
 
