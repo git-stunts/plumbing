@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The next release is 4.0.0: the entries marked **BREAKING** change how a
-command or session completes and what a timeout reports.
+## [4.0.0-rc.1] - 2026-12-01
+
+The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.
 
 ### Added
 
@@ -157,6 +158,7 @@ command or session completes and what a timeout reports.
 
 ### Changed
 
+- Prerelease versions (any version with a `-`) publish to npm under the `next` dist-tag and as GitHub prereleases, so `npm install @git-stunts/plumbing` keeps resolving to the latest stable release.
 - The repository's GitHub issue forms are the Taskalisk templates (Bug, Feature, Task, Decision, Research, Investigation, Spike), each opening with an `issue-dag/2` frontmatter block. This doesn't affect the published package.
 - **BREAKING**: SHA-256 object ids. `GitSha.from()` accepts 64 hex digits as
   well as 40, so a 64-digit string it used to reject as invalid is now a
