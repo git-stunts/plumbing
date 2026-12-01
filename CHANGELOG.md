@@ -150,8 +150,10 @@ command or session completes and what a timeout reports.
   tinypool), ESLint and `@eslint/js` 9 to 10, and `globals` (`^17.14.0`),
   which `eslint.config.js` imports and ESLint 9 used to supply, is now a
   declared development dependency. `package-lock.json` and `bun.lock` resolve
-  the same versions. This clears 15 advisories (2 critical, 10 high, 3
-  moderate), all in development dependencies. Developing Plumbing now needs
+  the same versions. This clears every finding a complete `npm audit`
+  reported: 16 affected packages (3 critical, 10 high, 3 moderate), all
+  development dependencies, including `cross-spawn` 7.0.6 from ESLint 9, now
+  7.1.2. Developing Plumbing now needs
   Node `^20.19.0 || ^22.13.0 || >=24`; runtime `dependencies` and the
   published `engines` floor are unchanged (git-stunts/plumbing#23).
 
