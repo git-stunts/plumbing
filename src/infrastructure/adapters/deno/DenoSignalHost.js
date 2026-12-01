@@ -70,7 +70,8 @@ function blindTracker(deno, add, remove) {
  * - Deno holds the application's own function, so a `removeSignalListener`
  *   saved before plumbing loaded still removes it. Plumbing does not see that
  *   removal and keeps counting the listener while it runs a command, which
- *   errs towards not ending the process.
+ *   errs towards not ending the process. That removal is not supported;
+ *   removing the same function through the wrapper as well clears the record.
  * - A listener removed through the wrapper still counts for the rest of the
  *   turn. Deno calls a signal's listeners synchronously in one turn, so a
  *   listener that removes itself as it runs, as `once()` would, still counts
@@ -171,10 +172,15 @@ export default class DenoSignalHost {
   /**
    * @param {typeof Deno} [deno=globalThis.Deno]
    * @param {EventTarget} [scope=globalThis] - Where the `unload` event fires.
+   * @param {Object} [options]
+   * @param {function(function(): void): void} [options.afterDelivery] - Runs a
+   *   function once the current signal delivery is over. Deno calls a signal's
+   *   listeners in one synchronous loop, so a microtask does.
    */
-  constructor(deno = globalThis.Deno, scope = globalThis) {
+  constructor(deno = globalThis.Deno, scope = globalThis, { afterDelivery = (fn) => queueMicrotask(fn) } = {}) {
     this._deno = deno;
     this._scope = scope;
+    this._afterDelivery = afterDelivery;
     try {
       this._listeners = trackSignalListeners(deno);
     } catch {
@@ -209,22 +215,33 @@ export default class DenoSignalHost {
   /**
    * Raises the signal on the current process. `Deno.kill` needs unscoped
    * `--allow-run`; without it the process exits with the status the signal
-   * would have given it.
+   * would have given it, once the current signal delivery is over, so every
+   * copy of plumbing in the process passes the signal on first.
    *
    * The registry raises a signal only when the application neither listens
    * for it as far as plumbing can see nor declared it. When something has
    * replaced plumbing's wrapper since, plumbing can no longer see new
    * listeners, so a refused self-signal then leaves the process running
-   * rather than exit an application that may handle it.
+   * rather than exit an application that may handle it, and reports that the
+   * process keeps running, so the registry keeps tracking surviving commands.
+   *
+   * @returns {boolean} `false` when the signal was neither raised nor turned
+   *   into an exit, and the process keeps running.
    */
   raise(signal) {
     try {
       this._deno.kill(this._deno.pid, signal);
+      return true;
     } catch {
       if (this._listeners.installed && !this._listeners.sees()) {
-        return;
+        return false;
       }
-      this._deno.exit(128 + (SIGNAL_NUMBERS[signal] ?? 0));
+      // Exit once this delivery is over, not now: Deno.exit() does not
+      // return, and another copy of plumbing whose listener comes later in
+      // the same delivery must still pass the signal on to its own commands.
+      const status = 128 + (SIGNAL_NUMBERS[signal] ?? 0);
+      this._afterDelivery(() => this._deno.exit(status));
+      return true;
     }
   }
 }

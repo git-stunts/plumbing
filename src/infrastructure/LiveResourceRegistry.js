@@ -27,12 +27,17 @@ export default class LiveResourceRegistry {
    * @param {function(function(): void): void} host.onExit
    * @param {function(function(): void): void} host.offExit
    * @param {function(string): boolean} host.othersListen - Whether anyone else handles the signal.
-   * @param {function(string): void} host.raise - Raises the signal on the current process.
+   * @param {function(string): (boolean|void)} host.raise - Raises the signal on the
+   *   current process. Returns `false` when it did not, and the process keeps
+   *   running; the registry then keeps its resources and listeners.
    */
   constructor(host) {
     this._host = host;
     this._resources = new Set();
     this._listening = false;
+    this._listeningForExit = false;
+    /** Set from a refused self-signal until its delivery is over. */
+    this._signalsDeferred = false;
     this._signalHandlers = new Map(
       TERMINATING_SIGNALS.map((signal) => [signal, () => this._onSignal(signal)])
     );
@@ -111,9 +116,33 @@ export default class LiveResourceRegistry {
     const applicationHandles =
       signalHandlerDeclared(signal) || this._host.othersListen(signal, this._signalHandlers.get(signal));
     if (!applicationHandles) {
+      // Plumbing's listeners go first, so the raised signal meets none of them.
+      const resources = [...this._resources];
       this._resources.clear();
       this._unlisten();
-      this._host.raise(signal);
+      if (this._host.raise(signal) === false) {
+        // The process keeps running (a refused self-signal on Deno that
+        // plumbing must not turn into an exit), so the groups that survived
+        // the signal stay tracked, for a later signal or the process's exit.
+        for (const resource of resources) {
+          this._resources.add(resource);
+        }
+        // The exit hook comes back now: a later listener in this same
+        // delivery may end the process (Deno.exit() fires unload).
+        this._listenForExit();
+        // Signals are listened for again once this delivery is over: Deno
+        // calls the listeners of a live set, so one added back now would be
+        // called again for the same signal, and again, without end. A
+        // resource removed meanwhile leaves nothing to listen for, and one
+        // added meanwhile (by a later listener in this delivery) waits too.
+        this._signalsDeferred = true;
+        queueMicrotask(() => {
+          this._signalsDeferred = false;
+          if (this._resources.size > 0) {
+            this._listen();
+          }
+        });
+      }
     }
   }
 
@@ -124,7 +153,8 @@ export default class LiveResourceRegistry {
 
   /** @private */
   _listen() {
-    if (this._listening) {
+    this._listenForExit();
+    if (this._listening || this._signalsDeferred) {
       return;
     }
     this._listening = true;
@@ -135,11 +165,23 @@ export default class LiveResourceRegistry {
         // A platform without this signal (Windows) cannot deliver it either.
       }
     }
+  }
+
+  /** @private */
+  _listenForExit() {
+    if (this._listeningForExit) {
+      return;
+    }
+    this._listeningForExit = true;
     this._host.onExit(this._exitHandler);
   }
 
   /** @private */
   _unlisten() {
+    if (this._listeningForExit) {
+      this._listeningForExit = false;
+      this._host.offExit(this._exitHandler);
+    }
     if (!this._listening) {
       return;
     }
@@ -151,6 +193,5 @@ export default class LiveResourceRegistry {
         // It was never added.
       }
     }
-    this._host.offExit(this._exitHandler);
   }
 }

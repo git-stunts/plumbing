@@ -11,12 +11,15 @@ import * as plumbing from '../index.js';
  * Mirrors Deno's signal listeners: a Set per signal, called synchronously in
  * the order they were added, skipping any removed during the call.
  */
-function standInDeno({ killPermitted = false } = {}) {
+function standInDeno({ killPermitted = false, exitEnds = false } = {}) {
   const listeners = new Map();
+  const pending = [];
   const deno = {
     pid: 4242,
     raised: [],
     exited: [],
+    /** With exitEnds, set by exit(): as in Deno, nothing runs after it. */
+    ended: false,
     addSignalListener(signal, listener) {
       if (!listeners.has(signal)) {
         listeners.set(signal, new Set());
@@ -33,11 +36,31 @@ function standInDeno({ killPermitted = false } = {}) {
       deno.raised.push([pid, signal]);
     },
     exit(code) {
+      if (deno.ended) {
+        return;
+      }
       deno.exited.push(code);
+      if (exitEnds) {
+        deno.ended = true;
+      }
+    },
+    /** Work deferred until the current delivery is over. */
+    afterDelivery(fn) {
+      pending.push(fn);
     },
     deliver(signal) {
       for (const listener of listeners.get(signal) ?? []) {
+        if (deno.ended) {
+          return;
+        }
         listener();
+      }
+      // Then the microtasks of the delivery's turn.
+      for (const fn of pending.splice(0)) {
+        if (deno.ended) {
+          return;
+        }
+        fn();
       }
     },
     listenerCount(signal) {
@@ -52,8 +75,13 @@ function resource() {
   return { got, release: (reason) => got.push(reason) };
 }
 
+/** Host options that defer work to the end of a stand-in delivery. */
+function standInTurn(deno) {
+  return { afterDelivery: (fn) => deno.afterDelivery(fn) };
+}
+
 function registryOver(deno) {
-  return new LiveResourceRegistry(new DenoSignalHost(deno, new EventTarget()));
+  return new LiveResourceRegistry(new DenoSignalHost(deno, new EventTarget(), standInTurn(deno)));
 }
 
 describe('Deno signal ownership', () => {
@@ -151,6 +179,26 @@ describe('Deno signal ownership', () => {
 
     expect(deno.exited).toEqual([129, 129]);
   });
+
+  it('lets every copy of plumbing pass a signal on before one of them exits the process for it', async () => {
+    // Automated review of git-stunts/plumbing#36, round 4, C5: the first copy
+    // exited at once, so the second never passed SIGINT on, and its command
+    // got only the SIGTERM of unload.
+    const deno = standInDeno({ exitEnds: true });
+    const first = registryOver(deno);
+    const second = registryOver(deno);
+    const firstCommand = resource();
+    const secondCommand = resource();
+    first.add(firstCommand);
+    second.add(secondCommand);
+
+    deno.deliver('SIGINT');
+    await Promise.resolve();
+
+    expect(firstCommand.got).toEqual(['SIGINT']);
+    expect(secondCommand.got).toEqual(['SIGINT']);
+    expect(deno.exited).toEqual([130]);
+  });
 });
 
 /** The key every copy of plumbing marks its own signal listeners with. */
@@ -232,6 +280,105 @@ describe('Deno signal tracking, hardened', () => {
     expect(deno.exited).toEqual([]);
   });
 
+  it('keeps tracking a command that survives a signal it did not end the process for, when the wrapper was replaced', async () => {
+    // Automated review of git-stunts/plumbing#36, C2: the registry dropped its
+    // resources and hooks before the refused self-signal left the process running.
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const scope = new EventTarget();
+    const registry = new LiveResourceRegistry(new DenoSignalHost(deno, scope, standInTurn(deno)));
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+
+    deno.deliver('SIGINT');
+    expect(registry.size).toBe(1);
+    // Later signals arrive in later turns.
+    await Promise.resolve();
+    deno.deliver('SIGTERM');
+    await Promise.resolve();
+    scope.dispatchEvent(new Event('unload'));
+
+    expect(deno.exited).toEqual([]);
+    expect(command.got).toEqual(['SIGINT', 'SIGTERM', 'exit']);
+  });
+
+  it('still stops a surviving command when an application listener exits the process in the same delivery', () => {
+    // Automated review of git-stunts/plumbing#36, round 2, C3: the unload hook
+    // was restored only after the delivery, so a Deno.exit() from a later
+    // listener in it fired unload with nothing of plumbing's listening.
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const scope = new EventTarget();
+    const registry = new LiveResourceRegistry(new DenoSignalHost(deno, scope, standInTurn(deno)));
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+    // Added after plumbing's listener, through the replacement; it stands in
+    // for Deno.exit(0), which fires unload.
+    deno.addSignalListener('SIGINT', () => scope.dispatchEvent(new Event('unload')));
+
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([]);
+    expect(command.got).toEqual(['SIGINT', 'exit']);
+  });
+
+  it('forwards a signal once per delivery when it keeps tracking a command after a refused self-signal', async () => {
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+
+    deno.deliver('SIGINT');
+    await Promise.resolve();
+
+    expect(command.got).toEqual(['SIGINT']);
+    expect(deno.listenerCount('SIGINT')).toBe(1);
+  });
+
+  it('forwards a signal once per delivery when a later listener starts a command in the same delivery', async () => {
+    // Automated review of git-stunts/plumbing#36, round 3, C4: registering a
+    // command reinstalled plumbing's listener at once, and Deno called it again
+    // for the same signal.
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+    const cleanup = resource();
+    deno.addSignalListener('SIGINT', () => registry.add(cleanup));
+
+    deno.deliver('SIGINT');
+    await Promise.resolve();
+
+    expect(command.got).toEqual(['SIGINT']);
+    expect(cleanup.got).toEqual([]);
+    expect(registry.size).toBe(2);
+    deno.deliver('SIGTERM');
+    expect(command.got).toEqual(['SIGINT', 'SIGTERM']);
+    expect(cleanup.got).toEqual(['SIGTERM']);
+  });
+
+  it('listens for nothing when the surviving command completes before plumbing listens again', async () => {
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    const remove = registry.add(command);
+
+    deno.deliver('SIGINT');
+    remove();
+    await Promise.resolve();
+
+    expect(registry.size).toBe(0);
+    expect(deno.listenerCount('SIGINT')).toBe(0);
+  });
+
   it('lets the application remove its listener with a removeSignalListener saved before plumbing loaded', () => {
     const deno = standInDeno();
     const savedRemove = deno.removeSignalListener;
@@ -246,6 +393,26 @@ describe('Deno signal tracking, hardened', () => {
     deno.deliver('SIGINT');
 
     expect(handled).toBe(0);
+  });
+});
+
+describe('Deno removal through a saved removeSignalListener', () => {
+  // Automated review of git-stunts/plumbing#36, C1: plumbing cannot see this
+  // removal, so the documented remedy is to remove through the wrapper too.
+  it('ends the process again once the application also removes the listener through Deno.removeSignalListener', async () => {
+    const deno = standInDeno();
+    const savedRemove = deno.removeSignalListener;
+    const registry = registryOver(deno);
+    const onSigint = () => {};
+    deno.addSignalListener('SIGINT', onSigint);
+    savedRemove.call(deno, 'SIGINT', onSigint);
+
+    deno.removeSignalListener('SIGINT', onSigint);
+    await Promise.resolve();
+    registry.add(resource());
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([130]);
   });
 });
 
