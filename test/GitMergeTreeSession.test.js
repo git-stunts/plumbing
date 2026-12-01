@@ -454,12 +454,12 @@ describe('merge-tree session capability', () => {
     );
   });
 
-  it('refuses a SHA-256 repository as UnsupportedCapabilityError', async () => {
+  it('refuses a SHA-1 attributesFrom in a SHA-256 repository as InvalidArgumentError', async () => {
     const sha256 = await freshRepository(['init', '--bare', '--object-format=sha256']);
     try {
       await expect(
         sha256.git.openMergeTreeSession({ attributesFrom: 'a'.repeat(40) })
-      ).rejects.toBeInstanceOf(UnsupportedCapabilityError);
+      ).rejects.toBeInstanceOf(InvalidArgumentError);
     } finally {
       fs.rmSync(sha256.repoPath, { recursive: true, force: true });
     }

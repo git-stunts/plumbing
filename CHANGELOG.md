@@ -44,9 +44,53 @@ command or session completes and what a timeout reports.
   and `core.sharedRepository` is not honoured. It needs git 2.43 or later
   (`merge-tree --stdin` arrived in 2.39 and `--attr-source` in 2.41, but 2.41
   and 2.42 crash on the two together; git commit e95bafc52f). An older git, a
-  SHA-256 repository, a shallow clone, a partial clone, or a session runner
-  without the new `isolation` capability is an `UnsupportedCapabilityError` at
-  open (git-stunts/plumbing#27).
+  shallow clone, a partial clone, or a session runner without the new
+  `isolation` capability is an `UnsupportedCapabilityError` at open
+  (git-stunts/plumbing#27).
+- **SHA-256 repositories in the typed APIs**: `GitSha` holds a SHA-256 id
+  (64 hex digits) as well as a SHA-1 one (40), and its new `format` getter
+  reports `sha1` or `sha256` from the length. `GitSha.emptyTree(format)` names
+  the empty tree of either format. `changedFiles()` and
+  `openMergeTreeSession()` answer in SHA-256 repositories exactly as
+  `git diff-tree` and `git merge-tree` do there, instead of refusing them with
+  `UnsupportedCapabilityError`: they read the repository's format once
+  (`rev-parse --show-object-format`) and refuse an id of the other format, in
+  any argument or `mergeMany()` pair, with an `InvalidArgumentError` naming
+  both formats before git sees it; ids of two formats in one call are refused
+  before any git runs. `GitChangedFile` and `GitMergeResult` hold ids of
+  either format; a changed file's two ids are of one format, and its null id
+  is that format's. The plumbing-owned git directory of an isolated session
+  takes the repository's object format. `GitSha.EMPTY_TREE`,
+  `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH` and `plumbing.emptyTree` stay
+  SHA-1. Repositories with `compatObjectFormat` are not supported
+  (git-stunts/plumbing#34).
+- **One object format per call and per value**: `updateRef()`, `writeTree()`
+  and `writeCommit()` refuse an id of the other format than the repository's
+  with an `InvalidArgumentError` naming both formats, before the git that
+  would receive it runs: in a SHA-1 repository a 64-digit id no longer reaches
+  git, and in a SHA-256 repository `update-ref` no longer expands a 40-digit
+  id as an abbreviation. Those three read the repository's format once per
+  `GitPlumbing` whose `cwd` is an absolute path and remember it; on a relative
+  `cwd` (`.`, the default), which follows the process from one repository to
+  another, they read it on every call, and run the read and the write in the
+  directory that was current when the call started, so a `process.chdir()`
+  meanwhile cannot send the write to another repository. `changedFiles()` and
+  `openMergeTreeSession()` read the format on every call, in the `rev-parse`
+  that finds the objects directory, so it costs them no extra git, and on an
+  absolute `cwd` they remember it for the other three. `writeTree()` and
+  `writeCommit()` take every id they send before the format read, so git
+  receives exactly the ids they checked.
+  `GitCommit` and `GitTree` refuse ids of two formats with a
+  `ValidationError`. `GitTree.empty(format)` names the empty tree of either
+  format; without a format it is the SHA-1 empty tree, as before. An object
+  format other than `sha1` or `sha256` is an `UnsupportedCapabilityError`
+  whose message names the repository's format, and is not remembered. git
+  before 2.29 does not know `--show-object-format` and prints it back (or
+  nothing); `updateRef()`, `writeTree()` and `writeCommit()` read exactly
+  those two answers as a SHA-1 repository, since SHA-256 repositories need
+  git 2.29 or later. `changedFiles()` (git 2.41 or later) and merge-tree
+  sessions (git 2.43 or later) accept `sha1` and `sha256` alone
+  (git-stunts/plumbing#34).
 - `terminate()` on a merge-tree session rejects the running and every queued
   call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
   plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps
@@ -112,6 +156,26 @@ command or session completes and what a timeout reports.
 
 ### Changed
 
+- **BREAKING**: SHA-256 object ids. `GitSha.from()` accepts 64 hex digits as
+  well as 40, so a 64-digit string it used to reject as invalid is now a
+  valid `GitSha`; so do `GitShaSchema` and every value built on it
+  (`GitCommit`, `GitTree`, `GitTreeEntry`, `GitBlob`, `GitMergeResult`) and
+  `GitChangedFile`. Code that assumed a `GitSha` is 40 digits should read its
+  `format`. The message of an invalid id is now
+  `Invalid SHA-1 hash or SHA-256 hash: …`. A 64-digit id given to
+  `updateRef()`, `writeTree()` or `writeCommit()` in a SHA-1 repository is an
+  `InvalidArgumentError` where it was a `ValidationError`, and those calls
+  read the repository's format: once per `GitPlumbing` on an absolute `cwd`,
+  on every call on a relative one. A custom `plumbing`
+  object (a stub or wrapper with `execute`) given to `GitRepositoryService` or
+  `GitPersistenceService` therefore receives one
+  `execute({ args: ['rev-parse', '--show-object-format'] })` call per instance
+  before its first `updateRef()`, `writeTree()` or `writeCommit()` with ids
+  (one per call if its `cwd` is a relative path),
+  and must answer `sha1` or `sha256`, lowercase, as git does. An empty answer
+  or exactly `--show-object-format`, which git before 2.29 gives, is read as
+  `sha1`; any other answer is an `UnsupportedCapabilityError`
+  (git-stunts/plumbing#34).
 - **BREAKING**: A command or session is complete when it has exited and both
   of its pipes have ended, not at exit alone. A helper that outlives git and
   holds a pipe now makes the call time out at its deadline, with

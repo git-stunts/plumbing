@@ -47,6 +47,7 @@ import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
 import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
 import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
+import GitObjectFormat, { isAbsolutePath } from './src/domain/services/GitObjectFormat.js';
 import { declareSignalHandler } from './src/infrastructure/SignalOwnership.js';
 
 /**
@@ -80,6 +81,30 @@ function commitArgument(name, value) {
   throw new InvalidArgumentError(`${name} must be a commit id (GitSha)`, CHANGED_FILES, {
     [name]: value,
   });
+}
+
+/**
+ * Splits the combined `rev-parse --git-path objects --show-object-format …`
+ * answer of changedFiles() and merge-tree sessions into its `count` lines:
+ * the objects path, the object format, and any lines after it. These need git
+ * 2.41 (changedFiles) or 2.43 (merge-tree sessions) or later, which prints
+ * `sha1` or `sha256`, so no git-before-2.29
+ * fallback applies here (git-stunts/plumbing#34). An answer of another shape
+ * (a repository path holding a newline adds a line) keeps every line between
+ * the path and the trailing lines as the format, for `requireKnown()` to
+ * refuse rather than misread.
+ * @param {string} output
+ * @param {number} count
+ * @returns {string[]}
+ */
+function combinedAnswer(output, count) {
+  const lines = output.split('\n');
+  if (lines.length === count) {
+    return lines;
+  }
+  const trailing = count - 2;
+  const end = Math.max(1, lines.length - trailing);
+  return [lines[0], lines.slice(1, end).join('\n'), ...lines.slice(end)];
 }
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -174,6 +199,38 @@ export default class GitPlumbing {
     this.orchestrator = orchestrator;
     /** @private */
     this.checker = new GitBinaryChecker({ plumbing: this });
+  }
+
+  /**
+   * This plumbing, or, when its `cwd` is relative, a copy on the absolute
+   * directory that `cwd` names now. An operation that runs several gits that
+   * must reach one repository (an object-format read and the write it guards)
+   * runs them all on the copy, so a `process.chdir()` meanwhile cannot move
+   * the later ones (review of git-stunts/plumbing#37). Where the process's
+   * directory cannot be read, this plumbing is returned unchanged.
+   * @private
+   * @returns {GitPlumbing}
+   */
+  _pinnedWorkingDirectory() {
+    if (isAbsolutePath(this.cwd)) {
+      return this;
+    }
+    let base;
+    try {
+      base = globalThis.process?.cwd?.() ?? globalThis.Deno?.cwd?.();
+    } catch {
+      return this;
+    }
+    if (!isAbsolutePath(base)) {
+      return this;
+    }
+    return new GitPlumbing({
+      runner: this.runner,
+      sessionRunner: this.sessionRunner,
+      cwd: this.cwd === '.' ? base : `${base}/${this.cwd}`,
+      sanitizer: this.sanitizer,
+      orchestrator: this.orchestrator,
+    });
   }
 
   /**
@@ -453,7 +510,7 @@ export default class GitPlumbing {
     this._requireIsolatedSessions(operation);
 
     await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
-    const [objectDirectory, objectFormat, shallow] = (
+    const [objectDirectory, objectFormat, shallow] = combinedAnswer(
       await this.execute({
         args: [
           'rev-parse',
@@ -463,13 +520,12 @@ export default class GitPlumbing {
           '--show-object-format',
           '--is-shallow-repository',
         ],
-      })
-    ).split('\n');
-    if (objectFormat !== 'sha1') {
-      throw new UnsupportedCapabilityError(`merge-tree sessions in ${objectFormat} repositories`, operation, {
-        objectFormat,
-      });
-    }
+      }),
+      3
+    );
+    GitObjectFormat.requireKnown(objectFormat, 'merge-tree sessions', operation);
+    GitObjectFormat.remember(this, objectFormat);
+    GitObjectFormat.require([['attributesFrom', source]], objectFormat, operation);
     // The private git directory has no `shallow` file and no remotes: git
     // would read a shallow or partial clone's objects as if they were complete.
     if (shallow === 'true') {
@@ -494,7 +550,7 @@ export default class GitPlumbing {
       ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
     ];
     this.sanitizer.sanitize(args);
-    const directory = await IsolatedGitDirectory.create();
+    const directory = await IsolatedGitDirectory.create({ objectFormat });
     return new GitMergeTreeSession({
       open: async () =>
         await this._openSession({
@@ -504,6 +560,7 @@ export default class GitPlumbing {
           isolation: { gitDir: directory.path, objectDirectory },
         }),
       release: async () => await directory.dispose(),
+      objectFormat,
     });
   }
 
@@ -592,6 +649,12 @@ export default class GitPlumbing {
     const from = commitArgument('base', base);
     const to = commitArgument('head', head);
     const attributes = attributesFrom === undefined ? to : commitArgument('attributesFrom', attributesFrom);
+    const commits = [
+      ['base', from],
+      ['head', to],
+      ...(attributesFrom === undefined ? [] : [['attributesFrom', attributes]]),
+    ];
+    GitObjectFormat.require(commits, null, CHANGED_FILES);
     if (typeof renames !== 'boolean') {
       throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
     }
@@ -602,16 +665,15 @@ export default class GitPlumbing {
     }
     this._requireIsolatedSessions(CHANGED_FILES);
     await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);
-    const [objectDirectory, objectFormat] = (
+    const [objectDirectory, objectFormat] = combinedAnswer(
       await this.execute({
         args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
-      })
-    ).split('\n');
-    if (objectFormat !== 'sha1') {
-      throw new UnsupportedCapabilityError(`changedFiles in ${objectFormat} repositories`, CHANGED_FILES, {
-        objectFormat,
-      });
-    }
+      }),
+      2
+    );
+    GitObjectFormat.requireKnown(objectFormat, 'changedFiles', CHANGED_FILES);
+    GitObjectFormat.remember(this, objectFormat);
+    GitObjectFormat.require(commits, objectFormat, CHANGED_FILES);
     // git ignores an --attr-source that names no object, and would mark
     // binaries by no attributes at all.
     await this._requireObject(attributes, CHANGED_FILES);
@@ -628,7 +690,7 @@ export default class GitPlumbing {
       from.toString(),
       to.toString(),
     ];
-    const directory = await IsolatedGitDirectory.create();
+    const directory = await IsolatedGitDirectory.create({ objectFormat });
     let output;
     let result;
     try {
@@ -710,7 +772,7 @@ export default class GitPlumbing {
       });
     }
     if (result.code !== 0) {
-      const named = /(?:bad object|unable to read(?: tree \()?) ?([0-9a-f]{40})/u.exec(stderr)?.[1];
+      const named = /(?:bad object|unable to read(?: tree \()?) ?([0-9a-f]{64}|[0-9a-f]{40})/u.exec(stderr)?.[1];
       for (const oid of named ? [named] : commits.map(String)) {
         const { status } = await this.executeWithStatus({ args: ['cat-file', '-e', oid] });
         if (status !== 0) {
@@ -769,7 +831,9 @@ export default class GitPlumbing {
   }
 
   /**
-   * Returns the SHA-1 of the empty tree.
+   * Returns the SHA-1 empty tree, whatever the repository's object format.
+   * In a SHA-256 repository use `GitSha.emptyTree('sha256')`; `GitSha.emptyTree(format)`
+   * names the empty tree of either format (git-stunts/plumbing#34).
    * @returns {string}
    */
   get emptyTree() {

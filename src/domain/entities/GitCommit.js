@@ -38,6 +38,16 @@ export default class GitCommit {
       throw new ValidationError('parents must be an array of GitSha', 'GitCommit.constructor');
     }
     this.parents = parents.map(p => (p instanceof GitSha ? p : GitSha.from(p)));
+    // A repository has one object format, so a commit names ids of one format
+    // (git-stunts/plumbing#34).
+    const formats = new Set([this.sha, this.treeSha, ...this.parents].filter(Boolean).map(id => id.format));
+    if (formats.size > 1) {
+      throw new ValidationError(
+        'A commit names object ids of one format, SHA-1 or SHA-256, not both',
+        'GitCommit.constructor',
+        { formats: [...formats] }
+      );
+    }
 
     this.author = author instanceof GitSignature ? author : new GitSignature(author);
     this.committer = committer instanceof GitSignature ? committer : new GitSignature(committer);

@@ -9,6 +9,7 @@ import GitTree from '../entities/GitTree.js';
 import GitCommit from '../entities/GitCommit.js';
 import InvalidArgumentError from '../errors/InvalidArgumentError.js';
 import EnvironmentPolicy from './EnvironmentPolicy.js';
+import GitObjectFormat from './GitObjectFormat.js';
 
 /**
  * GitPersistenceService implements the persistence logic for Git entities.
@@ -71,10 +72,18 @@ export default class GitPersistenceService {
       throw new InvalidArgumentError('Expected instance of GitTree', 'GitPersistenceService.writeTree');
     }
 
+    // Everything git receives is taken before the format read awaits, so git
+    // receives exactly the ids checked, however the tree changes meanwhile.
+    const ids = tree.entries.map((entry, index) => [`entries[${index}].sha`, entry.sha.toString()]);
     const input = tree.toMktreeFormat();
     const args = GitCommandBuilder.mktree().build();
 
-    const shaStr = await this.plumbing.execute({
+    // The format read and mktree run in one repository, wherever the process
+    // moves meanwhile.
+    const plumbing = GitObjectFormat.pinned(this.plumbing);
+    await GitObjectFormat.check(plumbing, ids, 'writeTree', 'GitPersistenceService.writeTree');
+
+    const shaStr = await plumbing.execute({
       args,
       input
     });
@@ -92,12 +101,17 @@ export default class GitPersistenceService {
       throw new InvalidArgumentError('Expected instance of GitCommit', 'GitPersistenceService.writeCommit');
     }
 
+    // Everything git receives is taken before the format read awaits, so git
+    // receives exactly the ids checked, however the commit changes meanwhile.
+    const treeSha = commit.treeSha.toString();
+    const parents = commit.parents.map((parent) => parent.toString());
+
     // Git commit-tree syntax: git commit-tree <tree> [(-p <parent>)...]
     const builder = GitCommandBuilder.commitTree()
-      .arg(commit.treeSha.toString());
+      .arg(treeSha);
 
-    for (const parent of commit.parents) {
-      builder.parent(parent.toString());
+    for (const parent of parents) {
+      builder.parent(parent);
     }
 
     const args = builder.build();
@@ -112,11 +126,22 @@ export default class GitPersistenceService {
       GIT_COMMITTER_EMAIL: commit.committer.email,
       GIT_COMMITTER_DATE: `${commit.committer.timestamp} +0000`
     });
-    
-    const shaStr = await this.plumbing.execute({
+    const input = commit.message + '\n';
+
+    // The format read and commit-tree run in one repository, wherever the
+    // process moves meanwhile.
+    const plumbing = GitObjectFormat.pinned(this.plumbing);
+    await GitObjectFormat.check(
+      plumbing,
+      [['treeSha', treeSha], ...parents.map((parent, index) => [`parents[${index}]`, parent])],
+      'writeCommit',
+      'GitPersistenceService.writeCommit'
+    );
+
+    const shaStr = await plumbing.execute({
       args,
       env,
-      input: commit.message + '\n'
+      input
     });
 
     return GitSha.from(shaStr.trim());
