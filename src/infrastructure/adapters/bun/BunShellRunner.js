@@ -2,6 +2,7 @@
  * @fileoverview Bun implementation of the shell command runner (Streaming Only)
  */
 
+import { constants as osConstants } from 'node:os';
 import { RunnerResultSchema } from '../../../ports/RunnerResultSchema.js';
 import { SessionRunnerResultSchema } from '../../../ports/SessionRunnerResultSchema.js';
 import { DEFAULT_MAX_STDERR_SIZE } from '../../../ports/RunnerOptionsSchema.js';
@@ -48,9 +49,27 @@ export default class BunShellRunner {
    */
   static _exited(child) {
     return child.exited.then(
-      (code) => ({ code, signal: child.signalCode ?? null }),
+      (code) => ({ code, signal: BunShellRunner._signalName(child.signalCode) }),
       (error) => ({ code: 1, signal: null, error })
     );
+  }
+
+  /**
+   * A signal as its name. Bun reports a signal it cannot name as a number; the
+   * result schema carries names, so a number is looked up, or kept as its text.
+   * @param {string|number|null|undefined} code
+   * @returns {string|null}
+   * @private
+   */
+  static _signalName(code) {
+    if (code === null || code === undefined) {
+      return null;
+    }
+    if (typeof code === 'string') {
+      return code;
+    }
+    const named = Object.entries(osConstants.signals).find(([, n]) => n === code);
+    return named ? named[0] : String(code);
   }
 
   /**
@@ -151,9 +170,18 @@ export default class BunShellRunner {
         await child.stdin.flush();
       },
       closeInput: async () => {
-        child.stdin.end();
+        // A child that has exited closes the pipe; ending it then is not an error.
+        try {
+          await child.stdin.end();
+        } catch {
+          // The pipe is already closed.
+        }
       },
       terminate: () => {
+        // Terminating twice is terminating once.
+        if (terminated) {
+          return;
+        }
         terminated = true;
         closeStdin();
         group.signal('SIGTERM');

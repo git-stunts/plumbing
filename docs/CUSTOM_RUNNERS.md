@@ -66,8 +66,8 @@ The built-in runners keep to these rules:
   keeps up to 10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; past that
   the stream fails with `UnreadOutputLimitError`
   (`UNREAD_OUTPUT_LIMIT_EXCEEDED`) and the rest is discarded, so the command
-  still finishes. A reader that is reading sets the pace, with 64 KiB of
-  read-ahead, as a pipe would. Awaiting `exitPromise` before reading is safe
+  still finishes. A reader that is reading sets the pace, as a pipe would,
+  with a bounded read-ahead whose size depends on the runtime. Awaiting `exitPromise` before reading is safe
   for outputs up to the bound; for larger outputs, read the stream to its end
   (or destroy it) first, as `GitStream.collect()` does.
 - **The parent.** Because each command leads its own group, a terminal's
@@ -157,9 +157,11 @@ be idempotent. `finished` must settle exactly once after success, timeout,
 termination, or early process exit, and stderr collection must stay bounded.
 The built-in session runners keep the same rules as `run()`: at the session's
 `timeout` they stop the whole group and end both pipes. `terminate()` sends
-`SIGTERM` to the whole group, ends stdout at once and stderr once git has
-exited, so `finished` settles even when the output was never read. A session
-without a `timeout` waits for a helper that holds a pipe until `terminate()`.
+`SIGTERM` to the whole group and does not escalate. It ends stdout at once, and
+stderr once git has exited, so `finished` settles once git exits after that
+`SIGTERM`, even when the output was never read. A session without a `timeout`
+whose git ignores `SIGTERM` keeps `finished` pending, and so does one waiting on
+a helper that holds a pipe, until `terminate()`.
 Spawn failures are represented by a completed session with a nonzero code and
 an `error`; they do not bypass the `finished` contract.
 
