@@ -61,6 +61,19 @@ function remembered(plumbing) {
 const PRE_2_29_ANSWERS = Object.freeze(['--show-object-format']);
 
 /**
+ * What git answered for the object format, for a refusal: quoted, so an
+ * answer with spaces or newlines shows as it is, and said to be empty when
+ * there is nothing to quote (git-stunts/plumbing#88).
+ * @param {string} format
+ * @returns {string}
+ */
+function describeAnswer(format) {
+  return format === ''
+    ? "The repository's object format answer was empty"
+    : `The repository's object format is ${JSON.stringify(format)}`;
+}
+
+/**
  * A repository names its objects in one format, `sha1` or `sha256`
  * (git-stunts/plumbing#34). An id of the other format names no object there,
  * and git would report it as a bad object or, for a 40-digit id in a SHA-256
@@ -171,7 +184,7 @@ export default class GitObjectFormat {
         objectFormat: format,
       });
       // The repository, not the runner, is what is unsupported.
-      error.message = `The repository's object format is ${format}; ${capability} supports sha1 and sha256 repositories`;
+      error.message = `${describeAnswer(format)}; ${capability} supports sha1 and sha256 repositories`;
       throw error;
     }
   }
