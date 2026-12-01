@@ -209,6 +209,86 @@ describe('a flowing Node output view whose reader detaches', () => {
     await expect(iterateAll(view.stream)).rejects.toBeInstanceOf(UnreadOutputLimitError);
     await view.drained;
   });
+
+  // Oracle: git-stunts/plumbing#48. A prepended data reader resumes a view
+  // paused for nobody, as on('data') does; anything else Node leaves alone.
+  it('hands the rest of the output to a reader added with prependListener, every byte once and in order', async () => {
+    const { view, first } = await detachedHalfway();
+    const rest = [];
+
+    const returned = view.stream.prependListener('data', (chunk) => rest.push(chunk));
+    await settle();
+
+    expect(returned).toBe(view.stream);
+    expectChunks(Buffer.concat(rest), HALF, CHUNKS);
+    expect(Buffer.concat(first).length + Buffer.concat(rest).length).toBe(TOTAL);
+    expect(view.stream.readableEnded).toBe(true);
+    await view.drained;
+  });
+
+  it('hands the next chunk to a prependOnceListener reader and the remaining bytes to the reader after it', async () => {
+    const { view } = await detachedHalfway();
+    const once = [];
+
+    const returned = view.stream.prependOnceListener('data', (chunk) => once.push(chunk));
+    await settle();
+
+    expect(returned).toBe(view.stream);
+    expectChunks(Buffer.concat(once), HALF, HALF + 1);
+    // The once reader left, so the view waits for the next reader.
+    expect(view.stream.readableEnded).toBe(false);
+    const rest = await readAll(view.stream);
+    expectChunks(rest, HALF + 1, CHUNKS);
+    await view.drained;
+  });
+
+  it('stays paused when a listener for another event is prepended, and still resumes for the next data reader', async () => {
+    const { view } = await detachedHalfway();
+    const ended = [];
+
+    view.stream.prependListener('end', () => ended.push(true));
+    await settle();
+
+    expect(view.stream.readableFlowing).toBe(false);
+    expect(view.stream.readableEnded).toBe(false);
+    expect(ended).toEqual([]);
+    const rest = await readAll(view.stream);
+    expectChunks(rest, HALF, CHUNKS);
+    expect(ended).toEqual([true]);
+    await view.drained;
+  });
+});
+
+describe('a Node output view that was not paused for nobody', () => {
+  it('does not start flowing when a data listener is prepended before anyone has read it, matching Node', async () => {
+    const source = new PassThrough();
+    const view = new StoppableNodeStream(source);
+    const got = [];
+
+    view.stream.prependListener('data', (chunk) => got.push(chunk));
+    for (let i = 0; i < 4; i += 1) {
+      source.write(Buffer.alloc(CHUNK, i));
+    }
+    await settle();
+
+    expect(view.stream.readableFlowing).toBe(null);
+    expect(got).toEqual([]);
+    view.stream.destroy();
+    await view.drained;
+  });
+
+  it('stays paused when a data listener is prepended to a view its reader paused', async () => {
+    const { view } = await stalledView({ event: 'data' });
+    const got = [];
+
+    view.stream.prependListener('data', (chunk) => got.push(chunk));
+    await settle();
+
+    expect(view.stream.readableFlowing).toBe(false);
+    expect(got).toEqual([]);
+    view.stream.destroy();
+    await view.drained;
+  });
 });
 
 describe("a Node output view keeps plumbing's own listeners", () => {
