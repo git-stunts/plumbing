@@ -257,6 +257,40 @@ describe('a flowing Node output view whose reader detaches', () => {
     expect(ended).toEqual([true]);
     await view.drained;
   });
+
+  it('resumes only once: a prepended reader that pauses the view keeps it paused when another data reader joins', async () => {
+    const { view } = await detachedHalfway();
+    const got = [];
+
+    view.stream.prependListener('data', (chunk) => got.push(chunk));
+    // The resume is scheduled, not yet run, so the reader's pause wins.
+    view.stream.pause();
+    view.stream.on('data', (chunk) => got.push(chunk));
+    await settle();
+
+    expect(view.stream.readableFlowing).toBe(false);
+    expect(got).toEqual([]);
+    view.stream.destroy();
+    await view.drained;
+  });
+});
+
+describe('a Node output view that is being read', () => {
+  it('runs a data listener added with prependListener before the readers already attached', async () => {
+    const source = new PassThrough();
+    const view = new StoppableNodeStream(source);
+    const order = [];
+
+    view.stream.on('data', (chunk) => order.push(`first ${chunk[0]}`));
+    view.stream.prependListener('data', (chunk) => order.push(`prepended ${chunk[0]}`));
+    source.write(Buffer.alloc(CHUNK, 0));
+    source.write(Buffer.alloc(CHUNK, 1));
+    await settle();
+
+    expect(order).toEqual(['prepended 0', 'first 0', 'prepended 1', 'first 1']);
+    view.stream.destroy();
+    await view.drained;
+  });
 });
 
 describe('a Node output view that was not paused for nobody', () => {
