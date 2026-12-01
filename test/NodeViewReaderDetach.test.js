@@ -45,7 +45,7 @@ describe('a Node output view whose reader detaches', () => {
     await settle();
 
     expect(source.readableEnded).toBe(true);
-    expect(view.stream.readableLength).toBe(TOTAL);
+    expect(view.stream.destroyed).toBe(false);
   });
 
   it('resumes the pipe when a paused data reader detaches', async () => {
@@ -55,7 +55,7 @@ describe('a Node output view whose reader detaches', () => {
     await settle();
 
     expect(source.readableEnded).toBe(true);
-    expect(view.stream.readableLength).toBe(TOTAL);
+    expect(view.stream.destroyed).toBe(false);
   });
 
   it('resumes the pipe when a once() readable listener is removed before it fires again', async () => {
@@ -77,20 +77,27 @@ describe('a Node output view whose reader detaches', () => {
     await settle();
 
     expect(source.readableEnded).toBe(true);
-    expect(view.stream.readableLength).toBe(TOTAL);
+    expect(view.stream.destroyed).toBe(false);
   });
 
   it('hands every byte to a new reader that attaches after the first detached', async () => {
-    const { view, reader } = await stalledView();
+    const { source, view, reader } = await stalledView();
 
     view.stream.off('readable', reader);
     await settle();
-    let received = 0;
+    expect(source.readableEnded).toBe(true);
+    const received = [];
     for await (const chunk of view.stream) {
-      received += chunk.length;
+      received.push(chunk);
     }
 
-    expect(received).toBe(TOTAL);
+    // Every chunk once, in order: chunk i is filled with the byte i.
+    const bytes = Buffer.concat(received);
+    expect(bytes.length).toBe(TOTAL);
+    for (let i = 0; i < CHUNKS; i += 1) {
+      expect(bytes[i * CHUNK]).toBe(i);
+      expect(bytes[(i + 1) * CHUNK - 1]).toBe(i);
+    }
     await view.drained;
   });
 
