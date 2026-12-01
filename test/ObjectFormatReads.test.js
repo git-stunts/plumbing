@@ -116,15 +116,16 @@ describe('reading the object format', () => {
       await expect(failure).rejects.toThrow(/sha256 object id, but the repository uses sha1/u);
       expect(ran(calls, 'update-ref')).toBe(1);
     });
+  });
 
-    it('reads an empty answer as a SHA-1 repository too', async () => {
-      const commit = await commitIn(writer, 'one');
-      const { git } = plumbingAnswering(repoPath, () => '');
+  it('refuses an empty answer, which no git prints, and moves no ref', async () => {
+    const commit = await commitIn(writer, 'one');
+    const { git, calls } = plumbingAnswering(repoPath, () => '');
 
-      await new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit });
+    const failure = new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit });
 
-      expect(await writer.execute({ args: ['rev-parse', 'refs/heads/main'] })).toBe(commit);
-    });
+    await expect(failure).rejects.toBeInstanceOf(UnsupportedCapabilityError);
+    expect(ran(calls, 'update-ref')).toBe(0);
   });
 
   it('refuses a format word it does not know, naming the repository format', async () => {

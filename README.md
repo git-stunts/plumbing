@@ -74,6 +74,8 @@ const commitSha = await git.createCommitFromFiles({
 });
 ```
 
+A tree entry path (a `files[].path` here, or the `path` of a `GitTreeEntry`) is non-empty and holds no newline and no NUL byte. `git mktree` reads one entry per line, so either byte could make git write an entry the caller never supplied; such a path is a `ValidationError` before any git runs, and `createCommitFromFiles()` checks every path before it writes any blob. A path that starts with `"` is written C-quoted, which git reads back to the same bytes, so it is stored as given rather than unquoted.
+
 ### Non-Mutating Prune Inspection
 
 Stream loose unreachable objects that Git considers older than a canonical UTC
@@ -172,10 +174,11 @@ write to another repository. `changedFiles()` and `openMergeTreeSession()` read 
 call, in the same `rev-parse` that finds the objects directory they need, so
 they run no extra git for it; on an absolute `cwd` they remember what they
 read for `updateRef()`, `writeTree()` and `writeCommit()`. git before 2.29 does
-not know that option and prints it back (or nothing); for `updateRef()`,
-`writeTree()` and `writeCommit()` exactly those two answers are read as a SHA-1
+not know that option and prints it back; for `updateRef()`,
+`writeTree()` and `writeCommit()` exactly that answer is read as a SHA-1
 repository, since SHA-256 repositories need git 2.29 or later. Any other
-answer than `sha1` or `sha256` (git prints them lowercase) is an
+answer than `sha1` or `sha256` (git prints them lowercase), including an empty
+one, which no git prints, is an
 `UnsupportedCapabilityError` and is not remembered; `changedFiles()` (git 2.41
 or later) and merge-tree sessions (git 2.43 or later) accept `sha1` and
 `sha256` alone.
