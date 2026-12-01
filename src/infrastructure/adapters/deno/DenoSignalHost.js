@@ -12,26 +12,31 @@ const SIGNAL_NUMBERS = Object.freeze({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 });
  * `Deno.addSignalListener` and the `unload` event, for LiveResourceRegistry.
  */
 export default class DenoSignalHost {
+  /**
+   * @param {typeof Deno} [deno=globalThis.Deno]
+   * @param {EventTarget} [scope=globalThis] - Where the `unload` event fires.
+   */
+  constructor(deno = globalThis.Deno, scope = globalThis) {
+    this._deno = deno;
+    this._scope = scope;
+  }
+
   onSignal(signal, handler) {
-    Deno.addSignalListener(signal, handler);
+    this._deno.addSignalListener(signal, handler);
   }
 
   offSignal(signal, handler) {
-    Deno.removeSignalListener(signal, handler);
+    this._deno.removeSignalListener(signal, handler);
   }
 
   onExit(handler) {
-    globalThis.addEventListener('unload', handler);
+    this._scope.addEventListener('unload', handler);
   }
 
   offExit(handler) {
-    globalThis.removeEventListener('unload', handler);
+    this._scope.removeEventListener('unload', handler);
   }
 
-  /**
-   * Deno does not say whether anyone else listens, so the signal is raised
-   * again; an application's own listener then sees it a second time.
-   */
   /**
    * Deno has no way to count signal listeners, so this cannot tell whether the
    * application handles the signal itself (git-stunts/plumbing#35).
@@ -47,9 +52,9 @@ export default class DenoSignalHost {
    */
   raise(signal) {
     try {
-      Deno.kill(Deno.pid, signal);
+      this._deno.kill(this._deno.pid, signal);
     } catch {
-      Deno.exit(128 + (SIGNAL_NUMBERS[signal] ?? 0));
+      this._deno.exit(128 + (SIGNAL_NUMBERS[signal] ?? 0));
     }
   }
 }
