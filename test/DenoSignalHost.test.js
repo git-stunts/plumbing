@@ -1,0 +1,327 @@
+// Medium: the live-resource registry over a stand-in Deno namespace, so no
+// real signal is sent and no process exits. No assertion reads a clock.
+// Oracle: git-stunts/plumbing#35. Plumbing must not re-raise a signal the
+// application handles itself, and must never exit an application that handles
+// it when Deno refuses the self-signal (a scoped --allow-run).
+import LiveResourceRegistry from '../src/infrastructure/LiveResourceRegistry.js';
+import DenoSignalHost, { trackSignalListeners } from '../src/infrastructure/adapters/deno/DenoSignalHost.js';
+import * as plumbing from '../index.js';
+
+/**
+ * Mirrors Deno's signal listeners: a Set per signal, called synchronously in
+ * the order they were added, skipping any removed during the call.
+ */
+function standInDeno({ killPermitted = false } = {}) {
+  const listeners = new Map();
+  const deno = {
+    pid: 4242,
+    raised: [],
+    exited: [],
+    addSignalListener(signal, listener) {
+      if (!listeners.has(signal)) {
+        listeners.set(signal, new Set());
+      }
+      listeners.get(signal).add(listener);
+    },
+    removeSignalListener(signal, listener) {
+      listeners.get(signal)?.delete(listener);
+    },
+    kill(pid, signal) {
+      if (!killPermitted) {
+        throw new Error('NotCapable: Requires run access');
+      }
+      deno.raised.push([pid, signal]);
+    },
+    exit(code) {
+      deno.exited.push(code);
+    },
+    deliver(signal) {
+      for (const listener of listeners.get(signal) ?? []) {
+        listener();
+      }
+    },
+    listenerCount(signal) {
+      return listeners.get(signal)?.size ?? 0;
+    },
+  };
+  return deno;
+}
+
+function resource() {
+  const got = [];
+  return { got, release: (reason) => got.push(reason) };
+}
+
+function registryOver(deno) {
+  return new LiveResourceRegistry(new DenoSignalHost(deno, new EventTarget()));
+}
+
+describe('Deno signal ownership', () => {
+  it('does not exit an application with its own SIGINT listener when the self-signal is refused', () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    let handled = 0;
+    deno.addSignalListener('SIGINT', () => {
+      handled += 1;
+    });
+    const r = resource();
+    registry.add(r);
+
+    deno.deliver('SIGINT');
+
+    expect(r.got).toEqual(['SIGINT']);
+    expect(handled).toBe(1);
+    expect(deno.exited).toEqual([]);
+    expect(deno.raised).toEqual([]);
+    expect(registry.size).toBe(1);
+  });
+
+  it('does not exit an application whose listener removes itself when called, as once() would', () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    let handled = 0;
+    const onSigint = () => {
+      handled += 1;
+      deno.removeSignalListener('SIGINT', onSigint);
+    };
+    deno.addSignalListener('SIGINT', onSigint);
+    registry.add(resource());
+
+    deno.deliver('SIGINT');
+
+    expect(handled).toBe(1);
+    expect(deno.exited).toEqual([]);
+    expect(deno.raised).toEqual([]);
+  });
+
+  it('does not exit an application that adds its listener while plumbing already listens', () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    registry.add(resource());
+    let handled = 0;
+    deno.addSignalListener('SIGINT', () => {
+      handled += 1;
+    });
+
+    deno.deliver('SIGINT');
+
+    expect(handled).toBe(1);
+    expect(deno.exited).toEqual([]);
+    expect(deno.raised).toEqual([]);
+  });
+
+  it('exits with the signal status when the application removed its listener and the self-signal is refused', async () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    const onSigint = () => {};
+    deno.addSignalListener('SIGINT', onSigint);
+    deno.removeSignalListener('SIGINT', onSigint);
+    registry.add(resource());
+    // Deno delivers a signal after the microtasks of the removal's turn have
+    // run, except in a narrow window where several async operations complete
+    // in one batch; this test models the usual case.
+    await Promise.resolve();
+
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([130]);
+    expect(registry.size).toBe(0);
+    expect(deno.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('raises the signal again when nobody else listens and Deno permits it', () => {
+    const deno = standInDeno({ killPermitted: true });
+    const registry = registryOver(deno);
+    registry.add(resource());
+
+    deno.deliver('SIGTERM');
+
+    expect(deno.raised).toEqual([[4242, 'SIGTERM']]);
+    expect(deno.exited).toEqual([]);
+  });
+
+  it('does not count its own listeners as the application handling the signal', () => {
+    const deno = standInDeno();
+    const first = registryOver(deno);
+    const second = registryOver(deno);
+    first.add(resource());
+    second.add(resource());
+
+    deno.deliver('SIGHUP');
+
+    expect(deno.exited).toEqual([129, 129]);
+  });
+});
+
+/** The key every copy of plumbing marks its own signal listeners with. */
+const PLUMBING_LISTENER = Symbol.for('@git-stunts/plumbing/signal-listener');
+
+describe('Deno signal tracking, hardened', () => {
+  it('does not throw on a frozen Deno namespace, and treats it as one it cannot see', () => {
+    const deno = Object.freeze(standInDeno());
+    let registry;
+    expect(() => {
+      registry = registryOver(deno);
+    }).not.toThrow();
+    deno.addSignalListener('SIGINT', () => {});
+    registry.add(resource());
+
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([130]);
+  });
+
+  it('does not throw on a Deno namespace whose signal functions are read-only, and leaves them as they were', () => {
+    const deno = standInDeno();
+    const add = deno.addSignalListener;
+    const remove = deno.removeSignalListener;
+    Object.defineProperty(deno, 'removeSignalListener', { value: remove, writable: false });
+
+    expect(() => trackSignalListeners(deno)).not.toThrow();
+    expect(deno.addSignalListener).toBe(add);
+    expect(deno.removeSignalListener).toBe(remove);
+  });
+
+  it('keeps trackers of different versions apart, each seeing the application through the other', async () => {
+    const deno = standInDeno();
+    const older = trackSignalListeners(deno, { version: 1 });
+    const newer = trackSignalListeners(deno, { version: 2 });
+    expect(newer).not.toBe(older);
+    expect(trackSignalListeners(deno, { version: 2 })).toBe(newer);
+
+    const onSigint = () => {};
+    deno.addSignalListener('SIGINT', onSigint);
+    expect(older.handles('SIGINT')).toBe(true);
+    expect(newer.handles('SIGINT')).toBe(true);
+
+    deno.removeSignalListener('SIGINT', onSigint);
+    // A removal counts until the next microtask checkpoint; a later signal usually comes after it.
+    await Promise.resolve();
+    expect(older.handles('SIGINT')).toBe(false);
+    expect(newer.handles('SIGINT')).toBe(false);
+  });
+
+  it('does not count another copy of plumbing, whose listener went through the wrapped function, as the application', () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    const otherCopy = () => {};
+    otherCopy[PLUMBING_LISTENER] = true;
+    deno.addSignalListener('SIGINT', otherCopy);
+    registry.add(resource());
+
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([130]);
+  });
+
+  it('never exits when something replaced the wrapped function, since it can no longer see new listeners', () => {
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    // Another library puts back a function that bypasses plumbing.
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    let handled = 0;
+    deno.addSignalListener('SIGINT', () => {
+      handled += 1;
+    });
+    registry.add(resource());
+
+    deno.deliver('SIGINT');
+
+    expect(handled).toBe(1);
+    expect(deno.exited).toEqual([]);
+  });
+
+  it('lets the application remove its listener with a removeSignalListener saved before plumbing loaded', () => {
+    const deno = standInDeno();
+    const savedRemove = deno.removeSignalListener;
+    registryOver(deno);
+    let handled = 0;
+    const onSigint = () => {
+      handled += 1;
+    };
+    deno.addSignalListener('SIGINT', onSigint);
+
+    savedRemove.call(deno, 'SIGINT', onSigint);
+    deno.deliver('SIGINT');
+
+    expect(handled).toBe(0);
+  });
+});
+
+describe('declareSignalHandler on Deno', () => {
+  it('keeps an application whose listener plumbing cannot see from being exited, until withdrawn', () => {
+    const deno = standInDeno();
+    // Added before plumbing loaded, so plumbing never sees it.
+    deno.addSignalListener('SIGINT', () => {});
+    const registry = registryOver(deno);
+    const withdraw = plumbing.declareSignalHandler('SIGINT');
+    try {
+      registry.add(resource());
+      deno.deliver('SIGINT');
+      expect(deno.exited).toEqual([]);
+    } finally {
+      withdraw();
+    }
+
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([130]);
+  });
+});
+
+describe('Deno signal tracking leaves nothing registered', () => {
+  it('leaves no listener of its own after the application removes its listener with a removeSignalListener saved before plumbing loaded', () => {
+    const deno = standInDeno();
+    const savedRemove = deno.removeSignalListener;
+    trackSignalListeners(deno);
+    const onSigint = () => {};
+    deno.addSignalListener('SIGINT', onSigint);
+
+    savedRemove.call(deno, 'SIGINT', onSigint);
+
+    expect(deno.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('still counts a listener that removes itself as it runs when it was added after plumbing began listening', () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    registry.add(resource());
+    let handled = 0;
+    const onSigint = () => {
+      handled += 1;
+      deno.removeSignalListener('SIGINT', onSigint);
+    };
+    deno.addSignalListener('SIGINT', onSigint);
+
+    deno.deliver('SIGINT');
+
+    expect(handled).toBe(1);
+    expect(deno.exited).toEqual([]);
+  });
+});
+
+describe('Deno signal tracking across plumbing versions', () => {
+  // A tracker of another version stands in for an older copy of plumbing
+  // loaded first; the registry over the same namespace is the newer copy.
+  const OLDER = 0;
+
+  it("does not count the newer copy's listener, added through the older copy's wrapper, as the application's", () => {
+    const deno = standInDeno();
+    const older = trackSignalListeners(deno, { version: OLDER });
+    const registry = registryOver(deno);
+
+    registry.add(resource());
+
+    expect(older.handles('SIGINT')).toBe(false);
+  });
+
+  it('does not make the older copy think its wrapper was replaced', () => {
+    const deno = standInDeno();
+    const older = trackSignalListeners(deno, { version: OLDER });
+
+    registryOver(deno);
+
+    expect(older.sees()).toBe(true);
+  });
+});

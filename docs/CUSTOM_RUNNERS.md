@@ -67,24 +67,21 @@ The built-in runners keep to these rules:
   the stream fails with `UnreadOutputLimitError`
   (`UNREAD_OUTPUT_LIMIT_EXCEEDED`) and the rest is discarded, so the command
   still finishes. A reader that is reading sets the pace, as a pipe would,
-  with a bounded read-ahead whose size depends on the runtime. Awaiting `exitPromise` before reading is safe
+  with a bounded read-ahead whose size depends on the runtime. A reader that stops reading and detaches hands the rest of the output back to the bounded buffer. Awaiting `exitPromise` before reading is safe
   for outputs up to the bound; for larger outputs, read the stream to its end
   (or destroy it) first, as `GitStream.collect()` does.
 - **The parent.** Because each command leads its own group, a terminal's
   Ctrl-C does not reach it directly. While any command runs, plumbing listens
   for `SIGINT`, `SIGTERM` and `SIGHUP`. Each one sends the same signal to every
   live group, removes plumbing's listeners, and raises the signal again on the
-  current process, so the process ends exactly as it would have. On Node and
-  Bun it does not raise the signal again when the application has a listener
-  of its own; Deno cannot tell, so an application's listener sees it twice. On
-  exit (`unload` on Deno) plumbing sends `SIGTERM` to every live group.
+  current process, so the process ends exactly as it would have. It does not raise the signal again when the application has a listener of its own, or has declared one with `declareSignalHandler(signal)`. Listeners of any copy of plumbing loaded in the same process do not count as the application's. On Deno, plumbing sees the listeners the application adds with `Deno.addSignalListener` after plumbing is loaded: it wraps that function and `Deno.removeSignalListener` when it loads, calling through to the originals, and Deno still holds the application's own function. A listener added before plumbing loaded, or through a function that bypasses the wrapper, cannot be seen; declare it with `declareSignalHandler()`. If the Deno namespace is frozen or its signal functions are read-only, plumbing leaves them unchanged and sees no listeners. If something replaces plumbing's wrapper later, plumbing can no longer see new listeners, and never exits the process for a self-signal Deno refuses (below). On exit (`unload` on Deno) plumbing sends `SIGTERM` to every live group.
 - **Windows** has no process groups: the runners signal the leader alone, and
   helpers git started are not stopped.
 - **Deno permissions.** Signalling a group (`Deno.kill(-pid)`) needs unscoped
   `--allow-run`. With a scoped one, such as `--allow-run=git`, Deno refuses it:
   the leader alone is signalled and the result carries `groupSignalError` (a
   `NotCapable` error), so helpers can outlive a deadline. Re-raising a signal
-  needs it too; without it plumbing exits with `128 + signal number` instead.
+  needs it too; without it plumbing exits with `128 + signal number` instead. It does not do so when the application has a listener plumbing can see, or has declared one. A listener plumbing cannot see does not stop it: one added before plumbing was loaded, or any listener on a frozen or read-only Deno namespace. Declare such a listener with `declareSignalHandler(signal)`.
 
 ## Example: Implementing an SSH Runner
 
