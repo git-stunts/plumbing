@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Prepended `data` readers resume a Node output view paused for nobody**: after the last reader of a flowing Node output view detached, a reader that attached with `prependListener('data', fn)` or `prependOnceListener('data', fn)` received nothing, because only `on`, `addListener`, `once` and `pipe` resumed the paused view. Both prepend methods now resume it, so the new reader gets the rest of the output, every byte once and in order. A view nobody has read yet still does not start flowing on `prependListener('data')`, matching Node (git-stunts/plumbing#48).
+
 ## [4.0.0-rc.1] - 2026-12-01
 
 The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.
