@@ -27,7 +27,9 @@ export default class LiveResourceRegistry {
    * @param {function(function(): void): void} host.onExit
    * @param {function(function(): void): void} host.offExit
    * @param {function(string): boolean} host.othersListen - Whether anyone else handles the signal.
-   * @param {function(string): void} host.raise - Raises the signal on the current process.
+   * @param {function(string): (boolean|void)} host.raise - Raises the signal on the
+   *   current process. Returns `false` when it did not, and the process keeps
+   *   running; the registry then keeps its resources and listeners.
    */
   constructor(host) {
     this._host = host;
@@ -111,9 +113,27 @@ export default class LiveResourceRegistry {
     const applicationHandles =
       signalHandlerDeclared(signal) || this._host.othersListen(signal, this._signalHandlers.get(signal));
     if (!applicationHandles) {
+      // Plumbing's listeners go first, so the raised signal meets none of them.
+      const resources = [...this._resources];
       this._resources.clear();
       this._unlisten();
-      this._host.raise(signal);
+      if (this._host.raise(signal) === false) {
+        // The process keeps running (a refused self-signal on Deno that
+        // plumbing must not turn into an exit), so the groups that survived
+        // the signal stay tracked, for a later signal or the process's exit.
+        for (const resource of resources) {
+          this._resources.add(resource);
+        }
+        // Listen again once this delivery is over: Deno calls the listeners
+        // of a live set, so one added back now would be called again for the
+        // same signal, and again, without end. A resource removed meanwhile
+        // leaves nothing to listen for.
+        queueMicrotask(() => {
+          if (this._resources.size > 0) {
+            this._listen();
+          }
+        });
+      }
     }
   }
 

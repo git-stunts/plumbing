@@ -232,6 +232,60 @@ describe('Deno signal tracking, hardened', () => {
     expect(deno.exited).toEqual([]);
   });
 
+  it('keeps tracking a command that survives a signal it did not end the process for, when the wrapper was replaced', async () => {
+    // Automated review of git-stunts/plumbing#36, C2: the registry dropped its
+    // resources and hooks before the refused self-signal left the process running.
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const scope = new EventTarget();
+    const registry = new LiveResourceRegistry(new DenoSignalHost(deno, scope));
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+
+    deno.deliver('SIGINT');
+    expect(registry.size).toBe(1);
+    // Later signals arrive in later turns.
+    await Promise.resolve();
+    deno.deliver('SIGTERM');
+    await Promise.resolve();
+    scope.dispatchEvent(new Event('unload'));
+
+    expect(deno.exited).toEqual([]);
+    expect(command.got).toEqual(['SIGINT', 'SIGTERM', 'exit']);
+  });
+
+  it('forwards a signal once per delivery when it keeps tracking a command after a refused self-signal', async () => {
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+
+    deno.deliver('SIGINT');
+    await Promise.resolve();
+
+    expect(command.got).toEqual(['SIGINT']);
+    expect(deno.listenerCount('SIGINT')).toBe(1);
+  });
+
+  it('listens for nothing when the surviving command completes before plumbing listens again', async () => {
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    const remove = registry.add(command);
+
+    deno.deliver('SIGINT');
+    remove();
+    await Promise.resolve();
+
+    expect(registry.size).toBe(0);
+    expect(deno.listenerCount('SIGINT')).toBe(0);
+  });
+
   it('lets the application remove its listener with a removeSignalListener saved before plumbing loaded', () => {
     const deno = standInDeno();
     const savedRemove = deno.removeSignalListener;
@@ -246,6 +300,26 @@ describe('Deno signal tracking, hardened', () => {
     deno.deliver('SIGINT');
 
     expect(handled).toBe(0);
+  });
+});
+
+describe('Deno removal through a saved removeSignalListener', () => {
+  // Automated review of git-stunts/plumbing#36, C1: plumbing cannot see this
+  // removal, so the documented remedy is to remove through the wrapper too.
+  it('ends the process again once the application also removes the listener through Deno.removeSignalListener', async () => {
+    const deno = standInDeno();
+    const savedRemove = deno.removeSignalListener;
+    const registry = registryOver(deno);
+    const onSigint = () => {};
+    deno.addSignalListener('SIGINT', onSigint);
+    savedRemove.call(deno, 'SIGINT', onSigint);
+
+    deno.removeSignalListener('SIGINT', onSigint);
+    await Promise.resolve();
+    registry.add(resource());
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([130]);
   });
 });
 

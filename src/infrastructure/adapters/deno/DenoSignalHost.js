@@ -70,7 +70,8 @@ function blindTracker(deno, add, remove) {
  * - Deno holds the application's own function, so a `removeSignalListener`
  *   saved before plumbing loaded still removes it. Plumbing does not see that
  *   removal and keeps counting the listener while it runs a command, which
- *   errs towards not ending the process.
+ *   errs towards not ending the process. That removal is not supported;
+ *   removing the same function through the wrapper as well clears the record.
  * - A listener removed through the wrapper still counts for the rest of the
  *   turn. Deno calls a signal's listeners synchronously in one turn, so a
  *   listener that removes itself as it runs, as `once()` would, still counts
@@ -215,16 +216,22 @@ export default class DenoSignalHost {
    * for it as far as plumbing can see nor declared it. When something has
    * replaced plumbing's wrapper since, plumbing can no longer see new
    * listeners, so a refused self-signal then leaves the process running
-   * rather than exit an application that may handle it.
+   * rather than exit an application that may handle it, and reports that the
+   * process keeps running, so the registry keeps tracking surviving commands.
+   *
+   * @returns {boolean} `false` when the signal was neither raised nor turned
+   *   into an exit, and the process keeps running.
    */
   raise(signal) {
     try {
       this._deno.kill(this._deno.pid, signal);
+      return true;
     } catch {
       if (this._listeners.installed && !this._listeners.sees()) {
-        return;
+        return false;
       }
       this._deno.exit(128 + (SIGNAL_NUMBERS[signal] ?? 0));
+      return true;
     }
   }
 }
