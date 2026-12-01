@@ -252,6 +252,59 @@ describe('isPlumbingError', () => {
     expect(isPlumbingError(new CodedConsumerError('m', 'op'), 'GIT_PLUMBING_ERROR')).toBe(false);
   });
 
+  it('inherits the code of the plumbing class a consumer subclass extends', () => {
+    class CasMissingError extends GitObjectMissingError {}
+    const error = new CasMissingError('deadbeef', 'op');
+    expect(error.code).toBe('GIT_OBJECT_MISSING');
+    expect(error.details.code).toBe('GIT_OBJECT_MISSING');
+  });
+
+  // Oracle: Baker Street F-3 on git-stunts/plumbing#87. A consumer subclass
+  // that defines `code` on its prototype constructed before codes existed; it
+  // must still construct, and its own code must win.
+  it("keeps a consumer subclass's prototype getter for code", () => {
+    class GetterError extends GitObjectMissingError {
+      get code() {
+        return 'CAS_MISSING';
+      }
+    }
+    const error = new GetterError('deadbeef', 'op');
+    expect(error.code).toBe('CAS_MISSING');
+    expect(isPlumbingError(error, 'CAS_MISSING')).toBe(true);
+    expect(error.details.code).toBe('GIT_OBJECT_MISSING');
+  });
+
+  it("does not call a consumer subclass's setter for code", () => {
+    const written = [];
+    class AccessorError extends GitPlumbingError {
+      get code() {
+        return 'ACCESSOR_CODE';
+      }
+      set code(value) {
+        written.push(value);
+      }
+    }
+    const error = new AccessorError('m', 'op');
+    expect(written).toEqual([]);
+    expect(error.code).toBe('ACCESSOR_CODE');
+  });
+
+  it("keeps a consumer subclass's prototype data code", () => {
+    class PrototypeCodeError extends GitPlumbingError {}
+    PrototypeCodeError.prototype.code = 'PROTOTYPE_CODE';
+    expect(new PrototypeCodeError('m', 'op').code).toBe('PROTOTYPE_CODE');
+  });
+
+  // Oracle: Baker Street F-2 on git-stunts/plumbing#87. A misspelt map key
+  // reads as undefined; passing it must not match every plumbing error.
+  it('matches nothing when a code argument is passed but is not a string', () => {
+    const error = new GitPlumbingError('m', 'op');
+    expect(isPlumbingError(error, PlumbingErrorCode.GIT_OBJECT_MISING)).toBe(false);
+    expect(isPlumbingError(error, undefined)).toBe(false);
+    expect(isPlumbingError(error, null)).toBe(false);
+    expect(isPlumbingError(error)).toBe(true);
+  });
+
   it('never throws on a proxy whose traps throw', () => {
     const branded = new Proxy(new GitPlumbingError('m', 'op'), {
       get(target, key) {

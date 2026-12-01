@@ -4,11 +4,14 @@
 
 import GitPlumbingError from './GitPlumbingError.js';
 import PlumbingErrorCode from './PlumbingErrorCode.js';
+import PlumbingErrorClassCode from './PlumbingErrorClassCode.js';
 
 /**
  * Error thrown when a prohibited git flag is detected
  */
 export default class ProhibitedFlagError extends GitPlumbingError {
+  static [PlumbingErrorClassCode] = PlumbingErrorCode.PROHIBITED_FLAG;
+
   /**
    * @param {string} flag - The prohibited flag detected
    * @param {string} operation - The operation being performed
@@ -20,6 +23,5 @@ export default class ProhibitedFlagError extends GitPlumbingError {
     const message = details.message || defaultMessage;
     super(message, operation, { flag, ...details });
     this.name = 'ProhibitedFlagError';
-    this.code = PlumbingErrorCode.PROHIBITED_FLAG;
   }
 }

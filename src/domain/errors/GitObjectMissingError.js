@@ -1,10 +1,13 @@
 import GitPlumbingError from './GitPlumbingError.js';
 import PlumbingErrorCode from './PlumbingErrorCode.js';
+import PlumbingErrorClassCode from './PlumbingErrorClassCode.js';
 
 /**
  * Raised when Git reports that a requested object does not exist.
  */
 export default class GitObjectMissingError extends GitPlumbingError {
+  static [PlumbingErrorClassCode] = PlumbingErrorCode.GIT_OBJECT_MISSING;
+
   /**
    * @param {string} objectName
    * @param {string} operation
@@ -17,6 +20,5 @@ export default class GitObjectMissingError extends GitPlumbingError {
       objectName,
     });
     this.name = 'GitObjectMissingError';
-    this.code = PlumbingErrorCode.GIT_OBJECT_MISSING;
   }
 }

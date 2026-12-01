@@ -2,8 +2,6 @@ import GitProtocolError from '../../domain/errors/GitProtocolError.js';
 import GitPlumbingError from '../../domain/errors/GitPlumbingError.js';
 import GitObjectMissingError from '../../domain/errors/GitObjectMissingError.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
-import isPlumbingError from '../../domain/errors/isPlumbingError.js';
-import PlumbingErrorCode from '../../domain/errors/PlumbingErrorCode.js';
 import { DEFAULT_MAX_BUFFER_SIZE } from '../../ports/RunnerOptionsSchema.js';
 import ByteReader from '../ByteReader.js';
 
@@ -260,9 +258,11 @@ export default class GitCatFileSession {
   }
 }
 
+// GitObjectMissingError here is always raised by this module, never by a runner,
+// so instanceof is exact; isPlumbingError is for errors from outside.
 function isRecoverableReadError(error) {
   return (
-    isPlumbingError(error, PlumbingErrorCode.GIT_OBJECT_MISSING) ||
+    error instanceof GitObjectMissingError ||
     error?.details?.code === 'OBJECT_BUFFER_LIMIT_EXCEEDED'
   );
 }

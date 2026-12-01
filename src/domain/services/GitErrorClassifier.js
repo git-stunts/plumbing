@@ -83,6 +83,8 @@ export default class GitErrorClassifier {
    * @returns {boolean}
    */
   isRetryable(err) {
-    return isPlumbingError(err, PlumbingErrorCode.GIT_REPOSITORY_LOCKED);
+    // By class within this copy, by code across copies.
+    return err instanceof GitRepositoryLockedError
+      || isPlumbingError(err, PlumbingErrorCode.GIT_REPOSITORY_LOCKED);
   }
 }

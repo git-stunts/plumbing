@@ -101,3 +101,17 @@ describe('GitErrorClassifier across package copies', () => {
     expect(classifier.isRetryable(null)).toBe(false);
   });
 });
+
+describe('GitErrorClassifier lock retry by class or code', () => {
+  // Oracle: Baker Street F-9 on git-stunts/plumbing#87. A subclass of this
+  // copy's lock error that sets its own code was retried before codes existed.
+  it('still retries a lock error subclass that sets its own code', () => {
+    class AppLockedError extends GitRepositoryLockedError {
+      constructor(message, operation) {
+        super(message, operation);
+        this.code = 'APP_LOCKED';
+      }
+    }
+    expect(new GitErrorClassifier().isRetryable(new AppLockedError('locked', 'op'))).toBe(true);
+  });
+});

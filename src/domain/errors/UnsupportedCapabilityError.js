@@ -1,10 +1,13 @@
 import GitPlumbingError from './GitPlumbingError.js';
 import PlumbingErrorCode from './PlumbingErrorCode.js';
+import PlumbingErrorClassCode from './PlumbingErrorClassCode.js';
 
 /**
  * Raised when an injected adapter does not implement an optional capability.
  */
 export default class UnsupportedCapabilityError extends GitPlumbingError {
+  static [PlumbingErrorClassCode] = PlumbingErrorCode.UNSUPPORTED_CAPABILITY;
+
   /**
    * @param {string} capability
    * @param {string} operation
@@ -17,6 +20,5 @@ export default class UnsupportedCapabilityError extends GitPlumbingError {
       code: PlumbingErrorCode.UNSUPPORTED_CAPABILITY,
     });
     this.name = 'UnsupportedCapabilityError';
-    this.code = PlumbingErrorCode.UNSUPPORTED_CAPABILITY;
   }
 }
