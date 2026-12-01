@@ -69,9 +69,15 @@ command or session completes and what a timeout reports.
   with an `InvalidArgumentError` naming both formats, before the git that
   would receive it runs: in a SHA-1 repository a 64-digit id no longer reaches
   git, and in a SHA-256 repository `update-ref` no longer expands a 40-digit
-  id as an abbreviation. The repository's format is read once per
-  `GitPlumbing` and remembered; `changedFiles()` and `openMergeTreeSession()`
-  remember the format they read, so no call runs an extra git after the first.
+  id as an abbreviation. Those three read the repository's format once per
+  `GitPlumbing` whose `cwd` is an absolute path and remember it; on a relative
+  `cwd` (`.`, the default), which follows the process from one repository to
+  another, they read it on every call. `changedFiles()` and
+  `openMergeTreeSession()` read the format on every call, in the `rev-parse`
+  that finds the objects directory, so it costs them no extra git, and on an
+  absolute `cwd` they remember it for the other three. `writeTree()` and
+  `writeCommit()` take every id they send before the format read, so git
+  receives exactly the ids they checked.
   `GitCommit` and `GitTree` refuse ids of two formats with a
   `ValidationError`. `GitTree.empty(format)` names the empty tree of either
   format; without a format it is the SHA-1 empty tree, as before. An object
@@ -157,11 +163,13 @@ command or session completes and what a timeout reports.
   `Invalid SHA-1 hash or SHA-256 hash: …`. A 64-digit id given to
   `updateRef()`, `writeTree()` or `writeCommit()` in a SHA-1 repository is an
   `InvalidArgumentError` where it was a `ValidationError`, and those calls
-  read the repository's format once per `GitPlumbing`. A custom `plumbing`
+  read the repository's format: once per `GitPlumbing` on an absolute `cwd`,
+  on every call on a relative one. A custom `plumbing`
   object (a stub or wrapper with `execute`) given to `GitRepositoryService` or
   `GitPersistenceService` therefore receives one
   `execute({ args: ['rev-parse', '--show-object-format'] })` call per instance
-  before its first `updateRef()`, `writeTree()` or `writeCommit()` with ids,
+  before its first `updateRef()`, `writeTree()` or `writeCommit()` with ids
+  (one per call if its `cwd` is a relative path),
   and must answer `sha1` or `sha256`, lowercase, as git does. An empty answer
   or exactly `--show-object-format`, which git before 2.29 gives, is read as
   `sha1`; any other answer is an `UnsupportedCapabilityError`

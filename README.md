@@ -159,9 +159,17 @@ GitTree.empty('sha256'); // the empty tree of that format
 format than the repository's with an `InvalidArgumentError` that names both
 formats, before the git that would receive it runs; ids of two formats in one
 call are refused before any git runs. In a SHA-256 repository a 40-digit id is
-therefore refused, never expanded as an abbreviation. The repository's format
-(`git rev-parse --show-object-format`) is read once per `GitPlumbing` and
-remembered, so a call after the first runs no extra git. git before 2.29 does
+therefore refused, never expanded as an abbreviation. `updateRef()`,
+`writeTree()` and `writeCommit()` read the repository's format
+(`git rev-parse --show-object-format`) once per `GitPlumbing` whose `cwd` is
+an absolute path (as `GitPlumbing.createDefault({ cwd })` makes it) and
+remember it, so a call after the first runs no extra git. A `GitPlumbing` on a
+relative `cwd` (`.`, the default) runs git wherever the process is, which may
+be another repository by the next call, so those calls read the format each
+time. `changedFiles()` and `openMergeTreeSession()` read the format on every
+call, in the same `rev-parse` that finds the objects directory they need, so
+they run no extra git for it; on an absolute `cwd` they remember what they
+read for `updateRef()`, `writeTree()` and `writeCommit()`. git before 2.29 does
 not know that option and prints it back (or nothing); for `updateRef()`,
 `writeTree()` and `writeCommit()` exactly those two answers are read as a SHA-1
 repository, since SHA-256 repositories need git 2.29 or later. Any other
