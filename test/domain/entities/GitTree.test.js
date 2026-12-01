@@ -23,6 +23,29 @@ describe('GitTree', () => {
     expect(format).toBe(`100644 blob ${VALID_SHA}\tfile.txt\n040000 tree ${EMPTY_TREE_SHA}\tsubdir\n`);
   });
 
+  // git-stunts/plumbing#46: git mktree refuses a line whose type does not match
+  // its mode, so a gitlink (mode 160000) must be labelled commit.
+  it('labels a gitlink entry commit in mktree format', () => {
+    const gitlink = new GitTreeEntry({ path: 'sub', sha: GitSha.from(VALID_SHA), mode: '160000' });
+    const tree = new GitTree(null, [gitlink]);
+
+    expect(tree.toMktreeFormat()).toBe(`160000 commit ${VALID_SHA}\tsub\n`);
+  });
+
+  it('labels every tree mode with the type that mode names', () => {
+    const modes = ['040000', '100644', '100755', '120000', '160000'];
+    const entries = modes.map((mode, i) => new GitTreeEntry({ path: `p${i}`, sha: GitSha.from(VALID_SHA), mode }));
+    const tree = new GitTree(null, entries);
+
+    expect(tree.toMktreeFormat()).toBe(
+      `040000 tree ${VALID_SHA}\tp0\n` +
+        `100644 blob ${VALID_SHA}\tp1\n` +
+        `100755 blob ${VALID_SHA}\tp2\n` +
+        `120000 blob ${VALID_SHA}\tp3\n` +
+        `160000 commit ${VALID_SHA}\tp4\n`
+    );
+  });
+
   it('returns single newline for empty tree mktree format', () => {
     const tree = new GitTree(null, []);
     expect(tree.toMktreeFormat()).toBe('\n');
