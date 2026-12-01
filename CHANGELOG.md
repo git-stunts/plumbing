@@ -110,6 +110,9 @@ command or session completes and what a timeout reports.
 
 ### Changed
 
+- **BREAKING**: SHA-256 object ids. `GitSha.from()` accepts 64 hex digits as
+  well as 40, so a 64-digit string it used to reject as invalid is now a
+  valid `GitSha` (git-stunts/plumbing#34).
 - **BREAKING**: A command or session is complete when it has exited and both
   of its pipes have ended, not at exit alone. A helper that outlives git and
   holds a pipe now makes the call time out at its deadline, with
