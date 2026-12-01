@@ -344,7 +344,7 @@ docker compose run --build --rm node-test npm run benchmark:protocol-sessions
 
 ## 🚨 Recognising Errors
 
-Every error plumbing raises carries a stable string `code` that names its class, listed in one frozen map, `PlumbingErrorCode`. Match errors with `isPlumbingError(err, code?)` rather than `instanceof`:
+Every plumbing error class gives its errors a stable string `code` that names the class, listed in one frozen map, `PlumbingErrorCode`. Match errors with `isPlumbingError(err, code?)` rather than `instanceof`:
 
 ```javascript
 import { isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing'; // or '@git-stunts/plumbing/errors'
@@ -359,7 +359,7 @@ try {
 }
 ```
 
-`instanceof` fails when the error came from a different installed copy of plumbing, which happens whenever an application and one of its libraries resolve plumbing to different versions: each copy has its own classes. `isPlumbingError` checks a brand instead. Every plumbing error carries it under `Symbol.for('@git-stunts/plumbing/error')`, a key every copy of plumbing in the process shares. `isPlumbingError(err)` is `true` for any plumbing error from any copy; with a code, it is `true` only when `err.code` is that code too. It never throws, whatever it is given. The brand is symbol-keyed and does not survive JSON or `structuredClone`, so an error that crossed either is a plain value and `isPlumbingError` returns `false`.
+`instanceof` fails when the error came from a different installed copy of plumbing, which happens whenever an application and one of its libraries resolve plumbing to different versions: each copy has its own classes. `isPlumbingError` checks a brand instead. Every plumbing error carries it under `Symbol.for('@git-stunts/plumbing/error')`, a key every copy of plumbing in the process shares. `isPlumbingError(err)` is `true` for a plumbing error from any copy of plumbing 4.0.0 or later. Copies before 4.0.0 (3.x and 4.0.0-rc.1) set no brand, so their errors are not recognised: while such a copy can still be in the process, keep your existing fallback, such as `instanceof` or `details.code`, alongside `isPlumbingError`. With a code, `isPlumbingError` is `true` only when `err.code` is that code too; a code argument that is not a string, such as a misspelt `PlumbingErrorCode` key that reads as `undefined`, matches nothing. It never throws, whatever it is given. The brand is symbol-keyed and does not survive JSON or `structuredClone`, so an error that crossed either is a plain value and `isPlumbingError` returns `false`. A few failures inside the bundled runners and `GitStream`, such as an output buffer limit, are still raised as a plain `Error` with no code or brand.
 
 | Code | Class |
 | --- | --- |
@@ -375,7 +375,7 @@ try {
 | `UNREAD_OUTPUT_LIMIT_EXCEEDED` | `UnreadOutputLimitError` |
 | `SESSION_TERMINATED` | `SessionTerminatedError` |
 
-Codes are part of the public contract: a code is never renamed or reused. A subclass you define by extending `GitPlumbingError` is branded and keeps `GIT_PLUMBING_ERROR` unless it sets its own `code`. `details.code` is unchanged: the six classes that already set it there keep the same value as `err.code`, and on a plain `GitPlumbingError` it can still hold git's exit code or a more specific reason such as `GIT_DIFF_TREE_FAILED`.
+Codes are part of the public contract: a code is never renamed or reused. A subclass you define by extending a plumbing class is branded and has the code of the class it extends, unless it sets its own `code`: by assigning `this.code` in its constructor, or with a `code` getter or value on its prototype. `details.code` is unchanged: the six classes that already set it there keep the same value as `err.code`, and on a plain `GitPlumbingError` it can still hold git's exit code or a more specific reason such as `GIT_DIFF_TREE_FAILED`.
 
 ## 📖 Deep Dives
 

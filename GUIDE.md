@@ -90,7 +90,7 @@ const commitSha = await git.createCommitFromFiles({
 
 ## 5. Error Handling
 
-`plumbing` uses structured error types to help you diagnose issues precisely. Every error carries a stable `code`; recognise errors with `isPlumbingError(err, code?)`, which also works when the error came from a different installed copy of plumbing, where `instanceof` fails.
+`plumbing` uses structured error types to help you diagnose issues precisely. Every plumbing error carries the stable `code` of its class; recognise errors with `isPlumbingError(err, code?)`, which also works when the error came from a different installed copy of plumbing 4.0.0 or later, where `instanceof` fails.
 
 ```javascript
 import { isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing';
