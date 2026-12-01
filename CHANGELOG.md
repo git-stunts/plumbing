@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: An empty or whitespace-only answer to `git rev-parse --show-object-format` is no longer read as a SHA-1 repository. No git prints nothing: git 2.29 and later print `sha1` or `sha256`, and older git prints the option back, which is still read as `sha1`. An empty answer comes from a custom runner or `plumbing` object that returns `''` for calls it does not handle, and reading it as `sha1` and remembering it let a 40-digit id through to git in a SHA-256 repository, where git expands it as an abbreviation. `updateRef()`, and `writeTree()` and `writeCommit()` given object ids, now refuse it with an `UnsupportedCapabilityError`, run no write, and read the format again on the next call. A custom runner that relied on `''` meaning SHA-1 must answer the repository's format, `sha1` or `sha256`, or let git answer (git-stunts/plumbing#47).
+
 ### Fixed
 
 - **Gitlink entries in written trees**: `GitTree.toMktreeFormat()` takes each entry's type from its mode, so a mode-`160000` gitlink (a submodule commit) is written as `160000 commit <id>\t<path>`, not `blob`. `GitPersistenceService.writeTree()` can now write a tree that holds a gitlink entry, in SHA-1 and SHA-256 repositories; before, `git mktree` refused it with `object type (blob) doesn't match mode type (commit)`. This writes the tree entry only: plumbing does not write `.gitmodules`, and it does not clone, fetch or update submodules. Every other tree is written as before (git-stunts/plumbing#46).
+
+### Security
+
+- **Tree entry paths can no longer add, cut or unquote `git mktree` entries**: `git mktree` reads one entry per line, so a newline in a caller-supplied path such as `"a\n160000 commit <id>\tsmuggled"` ended its line early and wrote an entry the caller never supplied, and a NUL byte cut the name git kept. A tree entry path holding a newline or a NUL byte is now a `ValidationError`, from `GitTreeEntry`, `GitTree`, `GitTreeBuilder` and `createCommitFromFiles()`, before any git runs. `writeTree()` reads and checks every path once more as it serializes the tree and writes the value it checked, so a path changed in an entry after it was built is refused too, and `createCommitFromFiles()` checks every file path before it writes any blob. git also C-unquoted a path that starts with `"` and dropped anything after the closing quote, so `"x"` was stored as `x`, `"\056git"` as `.git`, `"same"` beside `same` as a duplicate entry, and a lone `"` was refused; such a path is now written C-quoted, so git stores it byte for byte. Every path that was accepted before and holds neither byte is still accepted. A path holding an unpaired UTF-16 surrogate is still written as U+FFFD, as before. Releases v2.7.0 through 4.0.0-rc.1 are affected; to check trees already written from untrusted names, compare `git ls-tree -z` with the names supplied, or run `git fsck --strict`, which reports `.git` entries and duplicate entries (git-stunts/plumbing#84).
 
 ## [4.0.0-rc.1] - 2026-12-01
 

@@ -7,6 +7,7 @@ import GitObjectType from '../value-objects/GitObjectType.js';
 import GitTreeEntry from './GitTreeEntry.js';
 import ValidationError from '../errors/ValidationError.js';
 import { GitTreeSchema } from '../schemas/GitTreeSchema.js';
+import MktreePathEncoder from '../services/MktreePathEncoder.js';
 
 /**
  * @typedef {import('../schemas/GitTreeSchema.js').GitTree} GitTreeData
@@ -106,10 +107,19 @@ export default class GitTree {
    * The type is the one the mode names (`tree`, `commit` for a gitlink, or
    * `blob`), since `git mktree` refuses a line whose type and mode disagree.
    * @returns {string}
+   * @throws {ValidationError} For an entry whose path holds a newline or a NUL
+   * byte, even one written into the entry after it was built, since git would
+   * read the rest of that line as another entry (git-stunts/plumbing#84).
+   * Each path is read once, so the path checked is the path written, and a
+   * path that starts with `"` is C-quoted so git does not unquote it.
    */
   toMktreeFormat() {
     return this._entries
-      .map(entry => `${entry.mode} ${entry.type()} ${entry.sha}\t${entry.path}`)
+      .map((entry, index) => {
+        const path = entry.path;
+        GitTreeEntry.assertPath(path, 'GitTree.toMktreeFormat', index);
+        return `${entry.mode} ${entry.type()} ${entry.sha}\t${MktreePathEncoder.encode(path)}`;
+      })
       .join('\n') + '\n';
   }
 
