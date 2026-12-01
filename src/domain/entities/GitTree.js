@@ -103,8 +103,15 @@ export default class GitTree {
    * Serializes the tree entries into the format expected by `git mktree`.
    * Format: <mode> <type> <sha>\t<path>
    * @returns {string}
+   * @throws {ValidationError} For an entry whose path holds a newline or a NUL
+   * byte, even one written into the entry after it was built, since git would
+   * read the rest of that line as another entry (git-stunts/plumbing#84).
    */
   toMktreeFormat() {
+    this._entries.forEach((entry, index) => {
+      GitTreeEntry.assertPath(entry.path, 'GitTree.toMktreeFormat', index);
+    });
+
     return this._entries
       .map(entry => {
         const type = entry.isTree() ? 'tree' : 'blob';

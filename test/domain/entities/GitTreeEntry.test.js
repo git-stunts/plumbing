@@ -19,6 +19,21 @@ describe('GitTreeEntry', () => {
     expect(() => new GitTreeEntry({ mode: regularMode, sha: 'not-a-sha', path: 'file.txt' })).toThrow(ValidationError);
   });
 
+  // git mktree reads one entry per line, so these would end the line early
+  // (git-stunts/plumbing#84).
+  it.each([
+    ['a newline', `a\n160000 commit ${'a'.repeat(40)}\tsmuggled`],
+    ['a trailing newline', 'a\n'],
+    ['a NUL byte', 'a\0b'],
+  ])('throws ValidationError for a path with %s', (_name, path) => {
+    expect(() => new GitTreeEntry({ mode: regularMode, sha, path })).toThrow(ValidationError);
+  });
+
+  it('keeps a path with spaces, a tab and non-ASCII characters', () => {
+    const entry = new GitTreeEntry({ mode: regularMode, sha, path: 'with space and\ttab ünïcode' });
+    expect(entry.path).toBe('with space and\ttab ünïcode');
+  });
+
   it('identifies tree correctly', () => {
     const entry = new GitTreeEntry({ mode: treeMode, sha, path: 'dir' });
     expect(entry.isTree()).toBe(true);

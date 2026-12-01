@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Tree entry paths cannot inject entries into `git mktree`**: a tree entry path holding a newline or a NUL byte is now a `ValidationError`, from `GitTreeEntry`, `GitTree`, `GitTreeBuilder` and `createCommitFromFiles()`, before any git runs. `git mktree` reads one entry per line, so a newline let a caller-supplied path such as `"a\n160000 commit <id>\tsmuggled"` end its line early and write an entry the caller never supplied, and a NUL byte cut the name git kept. `writeTree()` checks every path again as it serializes the tree, so a path written into an entry after it was built is refused too, and `createCommitFromFiles()` checks every file path before it writes any blob. Every path that was accepted before and holds neither byte is still accepted (git-stunts/plumbing#84).
+
 ## [4.0.0-rc.1] - 2026-12-01
 
 The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.

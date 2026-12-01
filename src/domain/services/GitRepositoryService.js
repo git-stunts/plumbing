@@ -46,8 +46,14 @@ export default class GitRepositoryService {
     committer, 
     parents, 
     files, 
-    concurrency = 10 
+    concurrency = 10
   }) {
+    // Every path is checked before any blob is written, so a path the tree
+    // would refuse starts no git at all (git-stunts/plumbing#84).
+    files.forEach((file, index) => {
+      GitTreeEntry.assertPath(file.path, 'GitRepositoryService.createCommitFromFiles', index);
+    });
+
     const entries = [];
     const remainingFiles = [...files];
     
