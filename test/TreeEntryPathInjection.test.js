@@ -170,6 +170,24 @@ for (const format of ['sha1', 'sha256']) describe(`tree entry paths in a ${forma
     expect(listTree(repoPath, `${commitId}^{tree}`)).toEqual([`100644 blob ${blobId}\tsafe.txt`]);
   });
 
+  // Without -z, git mktree C-unquotes a name that starts with `"` and ignores
+  // anything after the closing quote, so these would be stored renamed.
+  for (const [name, paths] of [
+    ['git would unquote or rename', ['"x"', '"x"tail', '"a\\nb"', '"x\\000y"', '"\\056git"', '"same"', 'same']],
+    ['git would refuse as invalid quoting', ['"', '"\\"', '"\\q"']],
+  ]) it(`writes paths that start with a double quote byte for byte: ${name}`, async () => {
+    const { git } = recordingPlumbing(repoPath);
+    const persistence = new GitPersistenceService({ plumbing: git });
+
+    const treeId = await persistence.writeTree(
+      new GitTree(null, paths.map((entryPath) => ({ mode: '100644', sha: blobId, path: entryPath })))
+    );
+
+    expect(listTree(repoPath, treeId.toString()).sort()).toEqual(
+      paths.map((entryPath) => `100644 blob ${blobId}\t${entryPath}`).sort()
+    );
+  });
+
   it('writes a tree that holds exactly the valid entries it was given', async () => {
     const { git } = recordingPlumbing(repoPath);
     const persistence = new GitPersistenceService({ plumbing: git });
