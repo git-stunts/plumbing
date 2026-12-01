@@ -142,6 +142,13 @@ command or session completes and what a timeout reports.
   so they pass in a checkout whose path contains a space or other
   percent-encoded character.
 
+### Security
+
+- Developer-tool dependencies are updated so a complete `npm audit` (all
+  dependency groups, default threshold, no ignore list) reports no findings.
+  Runtime `dependencies` and the published `engines` floor are unchanged
+  (git-stunts/plumbing#23).
+
 ## [3.3.3] - 2026-11-01
 
 ### Changed
