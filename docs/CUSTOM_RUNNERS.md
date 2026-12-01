@@ -74,14 +74,14 @@ The built-in runners keep to these rules:
   Ctrl-C does not reach it directly. While any command runs, plumbing listens
   for `SIGINT`, `SIGTERM` and `SIGHUP`. Each one sends the same signal to every
   live group, removes plumbing's listeners, and raises the signal again on the
-  current process, so the process ends exactly as it would have. It does not raise the signal again when the application has a listener of its own. On Deno, plumbing sees the listeners the application adds with `Deno.addSignalListener` after plumbing is loaded (it wraps that function and `Deno.removeSignalListener` when it loads); a listener added earlier cannot be seen. On exit (`unload` on Deno) plumbing sends `SIGTERM` to every live group.
+  current process, so the process ends exactly as it would have. It does not raise the signal again when the application has a listener of its own, or has declared one with `declareSignalHandler(signal)`. Listeners of any copy of plumbing loaded in the same process do not count as the application's. On Deno, plumbing sees the listeners the application adds with `Deno.addSignalListener` after plumbing is loaded: it wraps that function and `Deno.removeSignalListener` when it loads, calling through to the originals, and Deno still holds the application's own function. A listener added before plumbing loaded, or through a function that bypasses the wrapper, cannot be seen; declare it with `declareSignalHandler()`. If the Deno namespace is frozen or its signal functions are read-only, plumbing leaves them unchanged and sees no listeners. If something replaces plumbing's wrapper later, plumbing can no longer see new listeners, and never exits the process for a self-signal Deno refuses (below). On exit (`unload` on Deno) plumbing sends `SIGTERM` to every live group.
 - **Windows** has no process groups: the runners signal the leader alone, and
   helpers git started are not stopped.
 - **Deno permissions.** Signalling a group (`Deno.kill(-pid)`) needs unscoped
   `--allow-run`. With a scoped one, such as `--allow-run=git`, Deno refuses it:
   the leader alone is signalled and the result carries `groupSignalError` (a
   `NotCapable` error), so helpers can outlive a deadline. Re-raising a signal
-  needs it too; without it plumbing exits with `128 + signal number` instead, but only when the application has no listener of its own for the signal.
+  needs it too; without it plumbing exits with `128 + signal number` instead, but only when the application has no listener of its own for the signal and has not declared one.
 
 ## Example: Implementing an SSH Runner
 
