@@ -72,15 +72,13 @@ export default class GitPersistenceService {
       throw new InvalidArgumentError('Expected instance of GitTree', 'GitPersistenceService.writeTree');
     }
 
-    await GitObjectFormat.check(
-      this.plumbing,
-      tree.entries.map((entry, index) => [`entries[${index}].sha`, entry.sha]),
-      'writeTree',
-      'GitPersistenceService.writeTree'
-    );
-
+    // Everything git receives is taken before the format read awaits, so git
+    // receives exactly the ids checked, however the tree changes meanwhile.
+    const ids = tree.entries.map((entry, index) => [`entries[${index}].sha`, entry.sha.toString()]);
     const input = tree.toMktreeFormat();
     const args = GitCommandBuilder.mktree().build();
+
+    await GitObjectFormat.check(this.plumbing, ids, 'writeTree', 'GitPersistenceService.writeTree');
 
     const shaStr = await this.plumbing.execute({
       args,
@@ -100,19 +98,17 @@ export default class GitPersistenceService {
       throw new InvalidArgumentError('Expected instance of GitCommit', 'GitPersistenceService.writeCommit');
     }
 
-    await GitObjectFormat.check(
-      this.plumbing,
-      [['treeSha', commit.treeSha], ...commit.parents.map((parent, index) => [`parents[${index}]`, parent])],
-      'writeCommit',
-      'GitPersistenceService.writeCommit'
-    );
+    // Everything git receives is taken before the format read awaits, so git
+    // receives exactly the ids checked, however the commit changes meanwhile.
+    const treeSha = commit.treeSha.toString();
+    const parents = commit.parents.map((parent) => parent.toString());
 
     // Git commit-tree syntax: git commit-tree <tree> [(-p <parent>)...]
     const builder = GitCommandBuilder.commitTree()
-      .arg(commit.treeSha.toString());
+      .arg(treeSha);
 
-    for (const parent of commit.parents) {
-      builder.parent(parent.toString());
+    for (const parent of parents) {
+      builder.parent(parent);
     }
 
     const args = builder.build();
@@ -127,11 +123,19 @@ export default class GitPersistenceService {
       GIT_COMMITTER_EMAIL: commit.committer.email,
       GIT_COMMITTER_DATE: `${commit.committer.timestamp} +0000`
     });
-    
+    const input = commit.message + '\n';
+
+    await GitObjectFormat.check(
+      this.plumbing,
+      [['treeSha', treeSha], ...parents.map((parent, index) => [`parents[${index}]`, parent])],
+      'writeCommit',
+      'GitPersistenceService.writeCommit'
+    );
+
     const shaStr = await this.plumbing.execute({
       args,
       env,
-      input: commit.message + '\n'
+      input
     });
 
     return GitSha.from(shaStr.trim());
