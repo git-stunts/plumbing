@@ -93,3 +93,38 @@ describe('ExecutionOrchestrator after a deadline', () => {
     expect(error.details).toMatchObject({ timedOut: true, code: 137, signal: 'SIGKILL' });
   });
 });
+
+describe('ExecutionOrchestrator across package copies', () => {
+  // Oracle: git-stunts/plumbing#70. An error a runner built against another
+  // copy of plumbing raises is passed through, not wrapped.
+  it('passes through an error from another copy of plumbing', async () => {
+    const { loadErrorsCopy } = await import('../../support/load-errors-copy.js');
+    const copy = await loadErrorsCopy();
+    const foreign = new copy.GitObjectMissingError('deadbeef', 'runner');
+    const orchestrator = new ExecutionOrchestrator();
+    const error = await orchestrator
+      .orchestrate({
+        execute: async () => { throw foreign; },
+        retryPolicy: new CommandRetryPolicy({ maxAttempts: 1 }),
+        args: ['cat-file'],
+        traceId: 'trace',
+      })
+      .catch((caught) => caught);
+    expect(error).toBe(foreign);
+  });
+
+  it('still wraps an error that is not a plumbing error', async () => {
+    const cause = Object.assign(new Error('spawn failed'), { code: 'GIT_OBJECT_MISSING' });
+    const orchestrator = new ExecutionOrchestrator();
+    const error = await orchestrator
+      .orchestrate({
+        execute: async () => { throw cause; },
+        retryPolicy: new CommandRetryPolicy({ maxAttempts: 1 }),
+        args: ['cat-file'],
+        traceId: 'trace',
+      })
+      .catch((caught) => caught);
+    expect(error).toBeInstanceOf(GitPlumbingError);
+    expect(error.details.originalError).toBe(cause);
+  });
+});
