@@ -18,6 +18,7 @@ import './ShellRunner.test.js';
 import './ChangedFiles.test.js';
 import './Sha256Repositories.test.js';
 import './ObjectFormatServices.test.js';
+import './ObjectFormatReads.test.js';
 import './CommandSession.test.js';
 import './SessionRunnerResultSchema.test.js';
 import './NodeSessionLifecycle.test.js';
