@@ -10,8 +10,11 @@ import { OBJECT_ID_LENGTHS } from '../schemas/GitShaSchema.js';
 /** Each plumbing's object format, as a promise: a repository's format never changes. */
 const FORMATS = new WeakMap();
 
-/** A format word as git reports one: `sha1`, `sha256`, or one plumbing does not know. */
-const FORMAT_WORD = /^[a-z][a-z0-9]*$/u;
+/**
+ * What git before 2.29 prints for `rev-parse --show-object-format`: it does
+ * not know the option and prints it back, or prints nothing.
+ */
+const PRE_2_29_ANSWERS = Object.freeze(['--show-object-format', '']);
 
 /**
  * A repository names its objects in one format, `sha1` or `sha256`
@@ -31,28 +34,50 @@ export default class GitObjectFormat {
     if (format === undefined) {
       format = plumbing.execute({ args: ['rev-parse', '--show-object-format'] }).then(GitObjectFormat.parse);
       FORMATS.set(plumbing, format);
-      // A failed read is not remembered: the next call reads again.
-      format.catch(() => {
+      // A failed read, or an answer that is not a format plumbing knows, is not
+      // remembered: the next call reads again.
+      const forget = () => {
         if (FORMATS.get(plumbing) === format) {
           FORMATS.delete(plumbing);
         }
-      });
+      };
+      format.then((value) => {
+        if (!GitObjectFormat.isKnown(value)) {
+          forget();
+        }
+      }, forget);
     }
     return await format;
   }
 
   /**
-   * The format in git's answer to `--show-object-format`. git before 2.29
-   * does not know the option and prints it back; SHA-256 repositories need
-   * git 2.29 or later, so an answer that is not a format word (the option
-   * itself, or nothing) is a SHA-1 repository. A format word plumbing does
-   * not know is kept, for `requireKnown()` to refuse.
-   * @param {string} answer - git's line for `--show-object-format`.
+   * The format in git's whole answer to `rev-parse --show-object-format`.
+   * git 2.29 and later print `sha1` or `sha256`. git before 2.29 does not
+   * know the option and prints it back (or nothing); SHA-256 repositories
+   * need git 2.29 or later, so exactly those two answers, after trimming, are
+   * `sha1`. Every other answer is returned as it is, for `requireKnown()` to
+   * refuse: another spelling (git prints lowercase), extra lines, an error.
+   * Only the cached read uses this; the combined reads of changedFiles() and
+   * merge-tree sessions, which need git 2.41 or later, accept `sha1` and
+   * `sha256` alone.
+   * @param {unknown} answer - git's stdout.
    * @returns {string}
    */
   static parse(answer) {
-    const format = String(answer ?? '').trim();
-    return FORMAT_WORD.test(format) ? format : 'sha1';
+    if (typeof answer !== 'string') {
+      return String(answer);
+    }
+    const format = answer.trim();
+    return PRE_2_29_ANSWERS.includes(format) ? 'sha1' : format;
+  }
+
+  /**
+   * Whether plumbing knows a format: exactly `sha1` or `sha256`.
+   * @param {unknown} format
+   * @returns {boolean}
+   */
+  static isKnown(format) {
+    return typeof format === 'string' && Object.hasOwn(OBJECT_ID_LENGTHS, format);
   }
 
   /**
@@ -61,6 +86,9 @@ export default class GitObjectFormat {
    * @param {string} format
    */
   static remember(plumbing, format) {
+    if (!GitObjectFormat.isKnown(format)) {
+      return;
+    }
     FORMATS.set(plumbing, Promise.resolve(format));
   }
 
@@ -72,7 +100,7 @@ export default class GitObjectFormat {
    * @throws {UnsupportedCapabilityError}
    */
   static requireKnown(format, capability, operation) {
-    if (!Object.hasOwn(OBJECT_ID_LENGTHS, format)) {
+    if (!GitObjectFormat.isKnown(format)) {
       const error = new UnsupportedCapabilityError(`${capability} in ${format} repositories`, operation, {
         objectFormat: format,
       });

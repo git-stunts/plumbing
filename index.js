@@ -82,6 +82,29 @@ function commitArgument(name, value) {
   });
 }
 
+/**
+ * Splits the combined `rev-parse --git-path objects --show-object-format …`
+ * answer of changedFiles() and merge-tree sessions into its `count` lines:
+ * the objects path, the object format, and any lines after it. These need git
+ * 2.41 or later, which prints `sha1` or `sha256`, so no git-before-2.29
+ * fallback applies here (git-stunts/plumbing#34). An answer of another shape
+ * (a repository path holding a newline adds a line) keeps every line between
+ * the path and the trailing lines as the format, for `requireKnown()` to
+ * refuse rather than misread.
+ * @param {string} output
+ * @param {number} count
+ * @returns {string[]}
+ */
+function combinedAnswer(output, count) {
+  const lines = output.split('\n');
+  if (lines.length === count) {
+    return lines;
+  }
+  const trailing = count - 2;
+  const end = Math.max(1, lines.length - trailing);
+  return [lines[0], lines.slice(1, end).join('\n'), ...lines.slice(end)];
+}
+
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function normalizePruneExpiry(expiresBefore) {
@@ -452,7 +475,7 @@ export default class GitPlumbing {
     this._requireIsolatedSessions(operation);
 
     await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
-    const [objectDirectory, reportedFormat, shallow] = (
+    const [objectDirectory, objectFormat, shallow] = combinedAnswer(
       await this.execute({
         args: [
           'rev-parse',
@@ -462,9 +485,9 @@ export default class GitPlumbing {
           '--show-object-format',
           '--is-shallow-repository',
         ],
-      })
-    ).split('\n');
-    const objectFormat = GitObjectFormat.parse(reportedFormat);
+      }),
+      3
+    );
     GitObjectFormat.requireKnown(objectFormat, 'merge-tree sessions', operation);
     GitObjectFormat.remember(this, objectFormat);
     GitObjectFormat.require([['attributesFrom', source]], objectFormat, operation);
@@ -607,12 +630,12 @@ export default class GitPlumbing {
     }
     this._requireIsolatedSessions(CHANGED_FILES);
     await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);
-    const [objectDirectory, reportedFormat] = (
+    const [objectDirectory, objectFormat] = combinedAnswer(
       await this.execute({
         args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
-      })
-    ).split('\n');
-    const objectFormat = GitObjectFormat.parse(reportedFormat);
+      }),
+      2
+    );
     GitObjectFormat.requireKnown(objectFormat, 'changedFiles', CHANGED_FILES);
     GitObjectFormat.remember(this, objectFormat);
     GitObjectFormat.require(commits, objectFormat, CHANGED_FILES);
