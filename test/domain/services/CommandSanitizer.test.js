@@ -7,8 +7,8 @@ import ProhibitedFlagError from '../../../src/domain/errors/ProhibitedFlagError.
 const EXPECTED_ALLOWED_COMMANDS = [
   'cat-file', 'check-attr', 'check-ignore', 'commit-tree', 'config',
   'diff-files', 'diff-index', 'diff-tree', 'fast-import', 'for-each-ref',
-  'hash-object', 'init', 'log', 'ls-files', 'ls-tree', 'merge-base', 'mktree',
-  'prune', 'read-tree', 'repack', 'rev-list', 'rev-parse', 'show', 'show-ref',
+  'hash-object', 'init', 'log', 'ls-files', 'ls-tree', 'merge-base',
+  'merge-tree', 'mktree', 'prune', 'read-tree', 'repack', 'rev-list', 'rev-parse', 'show', 'show-ref',
   'symbolic-ref', 'unpack-objects', 'update-ref', 'write-tree'
 ];
 
