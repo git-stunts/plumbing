@@ -36,6 +36,8 @@ export default class LiveResourceRegistry {
     this._resources = new Set();
     this._listening = false;
     this._listeningForExit = false;
+    /** Set from a refused self-signal until its delivery is over. */
+    this._signalsDeferred = false;
     this._signalHandlers = new Map(
       TERMINATING_SIGNALS.map((signal) => [signal, () => this._onSignal(signal)])
     );
@@ -131,8 +133,11 @@ export default class LiveResourceRegistry {
         // Signals are listened for again once this delivery is over: Deno
         // calls the listeners of a live set, so one added back now would be
         // called again for the same signal, and again, without end. A
-        // resource removed meanwhile leaves nothing to listen for.
+        // resource removed meanwhile leaves nothing to listen for, and one
+        // added meanwhile (by a later listener in this delivery) waits too.
+        this._signalsDeferred = true;
         queueMicrotask(() => {
+          this._signalsDeferred = false;
           if (this._resources.size > 0) {
             this._listen();
           }
@@ -149,7 +154,7 @@ export default class LiveResourceRegistry {
   /** @private */
   _listen() {
     this._listenForExit();
-    if (this._listening) {
+    if (this._listening || this._signalsDeferred) {
       return;
     }
     this._listening = true;

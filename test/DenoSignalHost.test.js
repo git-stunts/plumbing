@@ -291,6 +291,30 @@ describe('Deno signal tracking, hardened', () => {
     expect(deno.listenerCount('SIGINT')).toBe(1);
   });
 
+  it('forwards a signal once per delivery when a later listener starts a command in the same delivery', async () => {
+    // Automated review of git-stunts/plumbing#36, round 3, C4: registering a
+    // command reinstalled plumbing's listener at once, and Deno called it again
+    // for the same signal.
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const registry = registryOver(deno);
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+    const cleanup = resource();
+    deno.addSignalListener('SIGINT', () => registry.add(cleanup));
+
+    deno.deliver('SIGINT');
+    await Promise.resolve();
+
+    expect(command.got).toEqual(['SIGINT']);
+    expect(cleanup.got).toEqual([]);
+    expect(registry.size).toBe(2);
+    deno.deliver('SIGTERM');
+    expect(command.got).toEqual(['SIGINT', 'SIGTERM']);
+    expect(cleanup.got).toEqual(['SIGTERM']);
+  });
+
   it('listens for nothing when the surviving command completes before plumbing listens again', async () => {
     const deno = standInDeno();
     const raw = deno.addSignalListener;
