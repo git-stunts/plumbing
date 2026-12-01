@@ -75,10 +75,12 @@ command or session completes and what a timeout reports.
   `ValidationError`. `GitTree.empty(format)` names the empty tree of either
   format; without a format it is the SHA-1 empty tree, as before. An object
   format other than `sha1` or `sha256` is an `UnsupportedCapabilityError`
-  whose message names the repository's format. git before 2.29, which does
-  not know `--show-object-format` and prints it back, is read as a SHA-1
-  repository: SHA-256 repositories need git 2.29 or later
-  (git-stunts/plumbing#34).
+  whose message names the repository's format, and is not remembered. git
+  before 2.29 does not know `--show-object-format` and prints it back (or
+  nothing); `updateRef()`, `writeTree()` and `writeCommit()` read exactly
+  those two answers as a SHA-1 repository, since SHA-256 repositories need
+  git 2.29 or later. `changedFiles()` and merge-tree sessions, which need git
+  2.41 or later, accept `sha1` and `sha256` alone (git-stunts/plumbing#34).
 - `terminate()` on a merge-tree session rejects the running and every queued
   call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
   plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps
@@ -157,8 +159,9 @@ command or session completes and what a timeout reports.
   `GitPersistenceService` therefore receives one
   `execute({ args: ['rev-parse', '--show-object-format'] })` call per instance
   before its first `updateRef()`, `writeTree()` or `writeCommit()` with ids,
-  and must answer `sha1` or `sha256` as git does (an answer that is not a
-  format word, such as git before 2.29 echoing the option, is read as `sha1`)
+  and must answer `sha1` or `sha256`, lowercase, as git does. An empty answer
+  or exactly `--show-object-format`, which git before 2.29 gives, is read as
+  `sha1`; any other answer is an `UnsupportedCapabilityError`
   (git-stunts/plumbing#34).
 - **BREAKING**: A command or session is complete when it has exited and both
   of its pipes have ended, not at exit alone. A helper that outlives git and
