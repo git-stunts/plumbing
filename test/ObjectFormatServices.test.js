@@ -1,0 +1,277 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import GitPlumbing, {
+  GitRepositoryService,
+  GitPersistenceService,
+  GitSha,
+  GitTree,
+  ShellRunnerFactory,
+  UnsupportedCapabilityError,
+} from '../index.js';
+import GitCommit from '../src/domain/entities/GitCommit.js';
+import GitTreeEntry from '../src/domain/entities/GitTreeEntry.js';
+import GitSignature from '../src/domain/value-objects/GitSignature.js';
+import GitObjectMissingError from '../src/domain/errors/GitObjectMissingError.js';
+import InvalidArgumentError from '../src/domain/errors/InvalidArgumentError.js';
+
+// Medium: real git on a fresh bare repository per test (git-stunts/plumbing#34).
+//
+// Oracle: a repository has one object format, which
+// `git rev-parse --show-object-format` reports and which never changes. An id
+// of the other format names no object there; handed to git it is a bad object
+// (SHA-256 id in a SHA-1 repository) or, worse, an abbreviation git expands
+// (SHA-1 id in a SHA-256 repository). The typed services must refuse it before
+// any git that would receive it runs, and must read the format at most once
+// per GitPlumbing. Every git a test's plumbing runs is recorded; refs are read
+// back with git itself, outside plumbing.
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 'Plumbing Test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+  GIT_COMMITTER_NAME: 'Plumbing Test',
+  GIT_COMMITTER_EMAIL: 'test@example.com',
+  GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+};
+const SHA1_ID = 'a'.repeat(40);
+const SHA256_ID = 'b'.repeat(64);
+const BOTH_FORMATS = /sha1.*sha256|sha256.*sha1/u;
+const signature = new GitSignature({ name: 'Plumbing Test', email: 'test@example.com', timestamp: 1767225600 });
+
+/** Runs real git outside plumbing; returns its exit code and trimmed stdout. */
+function gitOutside(cwd, args) {
+  const result = spawnSync('git', args, {
+    cwd,
+    env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  });
+  return { code: result.status, stdout: String(result.stdout ?? '').trim() };
+}
+
+/**
+ * GitPlumbing that records the arguments of every git it runs. `reportFormat`
+ * makes each object-format read answer that format instead of git.
+ */
+function recordingPlumbing(repoPath, { reportFormat } = {}) {
+  const ports = ShellRunnerFactory.createPorts();
+  const calls = [];
+  const runner = async (options) => {
+    calls.push(options.args);
+    if (reportFormat !== undefined && options.args.includes('--show-object-format')) {
+      const lines = [
+        ...(options.args.includes('--git-path') ? [path.join(repoPath, 'objects')] : []),
+        reportFormat,
+        ...(options.args.includes('--is-shallow-repository') ? ['false'] : []),
+      ];
+      return await ports.runner({ ...options, command: 'printf', args: ['%s\\n', ...lines] });
+    }
+    return await ports.runner(options);
+  };
+  const sessionRunner = Object.assign(
+    async (options) => {
+      calls.push(options.args);
+      return await ports.sessionRunner(options);
+    },
+    { capabilities: ports.sessionRunner.capabilities }
+  );
+  const git = new GitPlumbing({ cwd: repoPath, runner, sessionRunner });
+  return { git, calls };
+}
+
+const formatReads = (calls) => calls.filter((args) => args.includes('--show-object-format')).length;
+const ran = (calls, command) => calls.some((args) => args.includes(command));
+
+async function commitIn(git, content) {
+  const blob = await git.execute({ args: ['hash-object', '-w', '--stdin'], input: content });
+  const tree = await git.execute({ args: ['mktree'], input: `100644 blob ${blob}\tf.txt\n` });
+  return await git.execute({ args: ['commit-tree', tree, '-m', content], env: IDENTITY });
+}
+
+describe('object formats in the typed services', () => {
+  let repositories;
+
+  beforeEach(() => {
+    repositories = [];
+  });
+
+  afterEach(() => {
+    for (const repoPath of repositories) {
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    }
+  });
+
+  /** A fresh bare repository of `format`, a plumbing that writes fixtures, and one that records. */
+  async function repository(format) {
+    const repoPath = fs.mkdtempSync(path.join(os.tmpdir(), `git-plumbing-format-${format}-`));
+    repositories.push(repoPath);
+    const writer = await GitPlumbing.createDefault({ cwd: repoPath });
+    await writer.execute({ args: ['init', '--bare', `--object-format=${format}`] });
+    return { repoPath, writer, ...recordingPlumbing(repoPath) };
+  }
+
+  describe('updateRef', () => {
+    it('refuses a SHA-256 id in a SHA-1 repository before update-ref runs', async () => {
+      const { git, calls, repoPath } = await repository('sha1');
+      const repo = new GitRepositoryService({ plumbing: git });
+
+      const failure = repo.updateRef({ ref: 'refs/heads/main', newSha: SHA256_ID });
+      await expect(failure).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(failure).rejects.toThrow(BOTH_FORMATS);
+      expect(ran(calls, 'update-ref')).toBe(false);
+      expect(gitOutside(repoPath, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']).code).not.toBe(0);
+    });
+
+    it('refuses a 40-digit id in a SHA-256 repository instead of expanding it as an abbreviation', async () => {
+      const { git, calls, writer, repoPath } = await repository('sha256');
+      const commit = await commitIn(writer, 'one');
+      const repo = new GitRepositoryService({ plumbing: git });
+
+      const failure = repo.updateRef({ ref: 'refs/heads/main', newSha: commit.slice(0, 40) });
+      await expect(failure).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(failure).rejects.toThrow(BOTH_FORMATS);
+      expect(ran(calls, 'update-ref')).toBe(false);
+      expect(gitOutside(repoPath, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']).code).not.toBe(0);
+    });
+
+    it('refuses an oldSha of the other format', async () => {
+      const { git, calls, writer } = await repository('sha256');
+      const commit = await commitIn(writer, 'one');
+      const repo = new GitRepositoryService({ plumbing: git });
+
+      await expect(repo.updateRef({ ref: 'refs/heads/main', newSha: commit, oldSha: SHA1_ID })).rejects.toBeInstanceOf(
+        InvalidArgumentError
+      );
+      expect(ran(calls, 'update-ref')).toBe(false);
+    });
+
+    it('moves a ref in a SHA-256 repository', async () => {
+      const { git, writer, repoPath } = await repository('sha256');
+      const first = await commitIn(writer, 'one');
+      const second = await commitIn(writer, 'two');
+      const repo = new GitRepositoryService({ plumbing: git });
+
+      await repo.updateRef({ ref: 'refs/heads/main', newSha: first });
+      await repo.updateRef({ ref: 'refs/heads/main', newSha: GitSha.from(second), oldSha: first });
+
+      expect(gitOutside(repoPath, ['rev-parse', 'refs/heads/main']).stdout).toBe(second);
+    });
+  });
+
+  describe('writeTree and writeCommit', () => {
+    it('refuses a tree entry of the other format before mktree runs', async () => {
+      const { git, calls } = await repository('sha1');
+      const persistence = new GitPersistenceService({ plumbing: git });
+      const tree = new GitTree(null, [new GitTreeEntry({ mode: '100644', sha: SHA256_ID, path: 'f.txt' })]);
+
+      const failure = persistence.writeTree(tree);
+      await expect(failure).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(failure).rejects.toThrow(BOTH_FORMATS);
+      expect(ran(calls, 'mktree')).toBe(false);
+    });
+
+    it('refuses a commit of the other format before commit-tree runs', async () => {
+      const { git, calls } = await repository('sha256');
+      const persistence = new GitPersistenceService({ plumbing: git });
+      const commit = new GitCommit({
+        sha: null,
+        treeSha: GitSha.EMPTY_TREE,
+        parents: [SHA1_ID],
+        author: signature,
+        committer: signature,
+        message: 'm',
+      });
+
+      const failure = persistence.writeCommit(commit);
+      await expect(failure).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(failure).rejects.toThrow(BOTH_FORMATS);
+      expect(ran(calls, 'commit-tree')).toBe(false);
+    });
+
+    it('writes blobs, a tree, a commit and a ref in a SHA-256 repository', async () => {
+      const { git, repoPath } = await repository('sha256');
+      const commit = await git.commit({
+        branch: 'refs/heads/main',
+        message: 'sha256',
+        author: signature,
+        committer: signature,
+        parents: [],
+        files: [{ path: 'f.txt', content: 'content' }],
+      });
+
+      expect(commit.format).toBe('sha256');
+      expect(gitOutside(repoPath, ['rev-parse', 'refs/heads/main']).stdout).toBe(commit.toString());
+      expect(gitOutside(repoPath, ['cat-file', '-p', `${commit}:f.txt`]).stdout).toBe('content');
+    });
+  });
+
+  describe('reading the format once', () => {
+    it('reads the object format at most once for consecutive updateRef calls', async () => {
+      const { git, calls, writer } = await repository('sha1');
+      const first = await commitIn(writer, 'one');
+      const second = await commitIn(writer, 'two');
+
+      await new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/a', newSha: first });
+      await new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/b', newSha: second });
+
+      expect(formatReads(calls)).toBeLessThanOrEqual(1);
+      expect(calls.filter((args) => args.includes('update-ref'))).toHaveLength(2);
+    });
+
+    it('reads the object format at most once across commits, trees and refs', async () => {
+      const { git, calls } = await repository('sha1');
+      const files = [{ path: 'f.txt', content: 'content' }];
+      const options = { branch: 'refs/heads/main', message: 'm', author: signature, committer: signature, files };
+
+      const first = await git.commit({ ...options, parents: [] });
+      await git.commit({ ...options, parents: [first] });
+
+      expect(formatReads(calls)).toBeLessThanOrEqual(1);
+    });
+
+    it('reuses the format changedFiles read', async () => {
+      const { git, calls, writer } = await repository('sha1');
+      const base = await commitIn(writer, 'one');
+      const head = await commitIn(writer, 'two');
+
+      await git.changedFiles({ base, head });
+      await new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: head });
+
+      expect(formatReads(calls)).toBe(1);
+    });
+  });
+
+  describe('failures named by their id', () => {
+    it('reports a missing SHA-256 base by its full 64-digit id', async () => {
+      const { writer, git } = await repository('sha256');
+      const head = await commitIn(writer, 'one');
+      const missing = 'c'.repeat(64);
+
+      const error = await git.changedFiles({ base: missing, head }).then(
+        () => null,
+        (failure) => failure
+      );
+
+      expect(error).toBeInstanceOf(GitObjectMissingError);
+      expect(error.details.objectName).toBe(missing);
+    });
+  });
+
+  describe('an object format plumbing does not know', () => {
+    it('is an UnsupportedCapabilityError in every typed API that reads it', async () => {
+      const { repoPath, writer } = await repository('sha1');
+      const commit = await commitIn(writer, 'one');
+      const { git, calls } = recordingPlumbing(repoPath, { reportFormat: 'sha512' });
+
+      await expect(git.changedFiles({ base: commit, head: commit })).rejects.toBeInstanceOf(
+        UnsupportedCapabilityError
+      );
+      await expect(git.openMergeTreeSession({ attributesFrom: commit })).rejects.toMatchObject({
+        details: { code: 'UNSUPPORTED_CAPABILITY', objectFormat: 'sha512' },
+      });
+      await expect(
+        new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit })
+      ).rejects.toMatchObject({ details: { code: 'UNSUPPORTED_CAPABILITY', objectFormat: 'sha512' } });
+      expect(ran(calls, 'update-ref') || ran(calls, 'diff-tree') || ran(calls, 'merge-tree')).toBe(false);
+    });
+  });
+});
