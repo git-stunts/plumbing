@@ -210,3 +210,39 @@ describe('a flowing Node output view whose reader detaches', () => {
     await view.drained;
   });
 });
+
+describe("a Node output view keeps plumbing's own listeners", () => {
+  it("keeps the pending drain when a reader that is still reading removes every 'drain' listener", async () => {
+    const { source, view } = await stalledView();
+
+    view.stream.removeAllListeners('drain');
+    const got = [];
+    while (!view.stream.readableEnded) {
+      let read = 0;
+      let chunk;
+      while ((chunk = view.stream.read()) !== null) {
+        got.push(chunk);
+        read += 1;
+      }
+      if (read === 0 && source.isPaused()) {
+        // Nothing to read and the pipe is held paused: it has stalled.
+        break;
+      }
+      await settle();
+    }
+
+    expect(source.readableEnded).toBe(true);
+    expectChunks(Buffer.concat(got), 0, CHUNKS);
+  });
+
+  it("releases the pipe when the reader destroys the view after removing every 'close' listener", async () => {
+    const source = new PassThrough();
+    const view = new StoppableNodeStream(source);
+
+    view.stream.removeAllListeners('close');
+    view.stream.destroy();
+    await settle();
+
+    expect(source.destroyed).toBe(true);
+  });
+});

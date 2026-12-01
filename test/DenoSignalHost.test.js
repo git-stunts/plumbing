@@ -263,3 +263,59 @@ describe('declareSignalHandler on Deno', () => {
     expect(deno.exited).toEqual([130]);
   });
 });
+
+describe('Deno signal tracking leaves nothing registered', () => {
+  it('leaves no listener of its own after the application removes its listener with a removeSignalListener saved before plumbing loaded', () => {
+    const deno = standInDeno();
+    const savedRemove = deno.removeSignalListener;
+    trackSignalListeners(deno);
+    const onSigint = () => {};
+    deno.addSignalListener('SIGINT', onSigint);
+
+    savedRemove.call(deno, 'SIGINT', onSigint);
+
+    expect(deno.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('still counts a listener that removes itself as it runs when it was added after plumbing began listening', () => {
+    const deno = standInDeno();
+    const registry = registryOver(deno);
+    registry.add(resource());
+    let handled = 0;
+    const onSigint = () => {
+      handled += 1;
+      deno.removeSignalListener('SIGINT', onSigint);
+    };
+    deno.addSignalListener('SIGINT', onSigint);
+
+    deno.deliver('SIGINT');
+
+    expect(handled).toBe(1);
+    expect(deno.exited).toEqual([]);
+  });
+});
+
+describe('Deno signal tracking across plumbing versions', () => {
+  // A tracker of another version stands in for an older copy of plumbing
+  // loaded first; the registry over the same namespace is the newer copy.
+  const OLDER = 0;
+
+  it("does not count the newer copy's listener, added through the older copy's wrapper, as the application's", () => {
+    const deno = standInDeno();
+    const older = trackSignalListeners(deno, { version: OLDER });
+    const registry = registryOver(deno);
+
+    registry.add(resource());
+
+    expect(older.handles('SIGINT')).toBe(false);
+  });
+
+  it('does not make the older copy think its wrapper was replaced', () => {
+    const deno = standInDeno();
+    const older = trackSignalListeners(deno, { version: OLDER });
+
+    registryOver(deno);
+
+    expect(older.sees()).toBe(true);
+  });
+});

@@ -66,3 +66,30 @@ describe('Deno with a scoped --allow-run and a SIGINT listener added before plum
     expect(JSON.parse(lines[1])).toEqual({ handled: 1, signal: 'SIGINT' });
   });
 });
+
+describe('Deno after the application removes its listener with a function saved before plumbing loaded', () => {
+  it('ends on SIGINT with status 130, as it would without plumbing', async () => {
+    const child = new Deno.Command(Deno.execPath(), {
+      args: ['run', '--allow-read', '--allow-env', support('saved-remove-sigint.js')],
+      stdin: 'piped',
+      stdout: 'piped',
+      stderr: 'inherit',
+    }).spawn();
+    const decoder = new TextDecoder();
+    let text = '';
+    let signalled = false;
+    for await (const bytes of child.stdout) {
+      text += decoder.decode(bytes, { stream: true });
+      if (!signalled && text.includes('ready\n')) {
+        signalled = true;
+        child.kill('SIGINT');
+        // A child already ended by the signal may have closed its end first.
+        await child.stdin.close().catch(() => {});
+      }
+    }
+    const status = await child.status;
+
+    expect(text.split('\n').filter(Boolean)).toEqual(['ready']);
+    expect(status.code).toBe(130);
+  });
+});
