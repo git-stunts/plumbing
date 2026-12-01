@@ -283,7 +283,7 @@ describe('SHA-256 repositories', () => {
       const files = await git.changedFiles({ base, head });
       const oracle = rawOracle(repoPath, base, head);
 
-      expect(oracle).toHaveLength(8);
+      expect(oracle).toHaveLength(9);
       expect(oracle.every(({ oid }) => oid.length === 64)).toBe(true);
       expect(
         byHexPath(
