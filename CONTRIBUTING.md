@@ -10,7 +10,7 @@ By participating in this project, you are expected to uphold our Code of Conduct
 
 ### Prerequisites
 - Docker and Docker Compose
-- Node.js (for local linting)
+- Node.js `^20.19.0 || ^22.13.0 || >=24` (for local linting and installing the development tools). This is the development-tool floor set by ESLint 10, Vitest 4 and Vite 8; the published package still supports the runtimes in `package.json` `engines` (Node `>=20.0.0`, Bun `>=1.3.5`, Deno `>=2.0.0`).
 - **Windows Users**: Must use WSL or Git Bash to run shell-based test scripts locally.
 
 ### Workflow

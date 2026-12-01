@@ -145,9 +145,15 @@ command or session completes and what a timeout reports.
 ### Security
 
 - Developer-tool dependencies are updated so a complete `npm audit` (all
-  dependency groups, default threshold, no ignore list) reports no findings.
-  Runtime `dependencies` and the published `engines` floor are unchanged
-  (git-stunts/plumbing#23).
+  dependency groups, default threshold, no ignore list) reports no findings:
+  Vitest 3 to 4 (`^4.1.12`, which runs on Vite 8 and no longer uses
+  tinypool), ESLint and `@eslint/js` 9 to 10, and `globals` (`^17.14.0`),
+  which `eslint.config.js` imports and ESLint 9 used to supply, is now a
+  declared development dependency. `package-lock.json` and `bun.lock` resolve
+  the same versions. This clears 15 advisories (2 critical, 10 high, 3
+  moderate), all in development dependencies. Developing Plumbing now needs
+  Node `^20.19.0 || ^22.13.0 || >=24`; runtime `dependencies` and the
+  published `engines` floor are unchanged (git-stunts/plumbing#23).
 
 ## [3.3.3] - 2026-11-01
 
