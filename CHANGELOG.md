@@ -75,6 +75,9 @@ command or session completes and what a timeout reports.
   `ValidationError`. `GitTree.empty(format)` names the empty tree of either
   format; without a format it is the SHA-1 empty tree, as before. An object
   format other than `sha1` or `sha256` is an `UnsupportedCapabilityError`
+  whose message names the repository's format. git before 2.29, which does
+  not know `--show-object-format` and prints it back, is read as a SHA-1
+  repository: SHA-256 repositories need git 2.29 or later
   (git-stunts/plumbing#34).
 - `terminate()` on a merge-tree session rejects the running and every queued
   call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
@@ -149,7 +152,13 @@ command or session completes and what a timeout reports.
   `Invalid SHA-1 hash or SHA-256 hash: …`. A 64-digit id given to
   `updateRef()`, `writeTree()` or `writeCommit()` in a SHA-1 repository is an
   `InvalidArgumentError` where it was a `ValidationError`, and those calls
-  read the repository's format once per `GitPlumbing`
+  read the repository's format once per `GitPlumbing`. A custom `plumbing`
+  object (a stub or wrapper with `execute`) given to `GitRepositoryService` or
+  `GitPersistenceService` therefore receives one
+  `execute({ args: ['rev-parse', '--show-object-format'] })` call per instance
+  before its first `updateRef()`, `writeTree()` or `writeCommit()` with ids,
+  and must answer `sha1` or `sha256` as git does (an answer that is not a
+  format word, such as git before 2.29 echoing the option, is read as `sha1`)
   (git-stunts/plumbing#34).
 - **BREAKING**: A command or session is complete when it has exited and both
   of its pipes have ended, not at exit alone. A helper that outlives git and

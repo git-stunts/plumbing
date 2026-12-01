@@ -161,7 +161,9 @@ formats, before the git that would receive it runs; ids of two formats in one
 call are refused before any git runs. In a SHA-256 repository a 40-digit id is
 therefore refused, never expanded as an abbreviation. The repository's format
 (`git rev-parse --show-object-format`) is read once per `GitPlumbing` and
-remembered, so a call after the first runs no extra git.
+remembered, so a call after the first runs no extra git. git before 2.29 does
+not know that option; plumbing reads such a git as a SHA-1 repository, since
+SHA-256 repositories need git 2.29 or later.
 `GitSha.EMPTY_TREE`, `GitSha.EMPTY_TREE_VALUE`, `GitSha.LENGTH`,
 `plumbing.emptyTree` and `GitTree.empty()` without a format stay SHA-1 for
 compatibility; use `GitSha.emptyTree(format)` or `GitTree.empty(format)` where
