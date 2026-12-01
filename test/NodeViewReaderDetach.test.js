@@ -112,4 +112,101 @@ describe('a Node output view whose reader detaches', () => {
     expect(view.stream.errored).toBeInstanceOf(UnreadOutputLimitError);
     await view.drained;
   });
+
+  it('keeps its own error listener when a reader removes every listener, so passing the bound is not an uncaught error', async () => {
+    const uncaught = [];
+    const onUncaught = (error) => uncaught.push(error);
+    process.on('uncaughtException', onUncaught);
+    try {
+      const { source, view } = await stalledView({ maxUnreadBytes: 64 * 1024 });
+
+      view.stream.removeAllListeners();
+      await settle();
+
+      expect(uncaught.map((error) => error.name)).toEqual([]);
+      expect(source.readableEnded).toBe(true);
+      expect(view.stream.errored).toBeInstanceOf(UnreadOutputLimitError);
+      await expect(iterateAll(view.stream)).rejects.toBeInstanceOf(UnreadOutputLimitError);
+      await view.drained;
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
+  });
+});
+
+/** Reads a stream to its end with a data listener. */
+function readAll(stream) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    stream.on('data', (chunk) => chunks.push(chunk));
+    stream.once('end', () => resolve(Buffer.concat(chunks)));
+    stream.once('error', reject);
+  });
+}
+
+/** Reads a stream to its end with its async iterator, which also reports an error raised earlier. */
+async function iterateAll(stream) {
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Expects bytes to hold chunks `from` to `to` (exclusive), each once and in order. */
+function expectChunks(bytes, from, to) {
+  expect(bytes.length).toBe((to - from) * CHUNK);
+  for (let i = from; i < to; i += 1) {
+    const at = (i - from) * CHUNK;
+    expect(bytes[at]).toBe(i);
+    expect(bytes[at + CHUNK - 1]).toBe(i);
+  }
+}
+
+describe('a flowing Node output view whose reader detaches', () => {
+  const HALF = CHUNKS / 2;
+
+  /** A view read in flowing mode until half the output has passed, then detached. */
+  async function detachedHalfway({ maxUnreadBytes = 1024 * 1024 } = {}) {
+    const source = new PassThrough();
+    const view = new StoppableNodeStream(source, { maxUnreadBytes });
+    const first = [];
+    const reader = (chunk) => first.push(chunk);
+    view.stream.on('data', reader);
+    for (let i = 0; i < HALF; i += 1) {
+      source.write(Buffer.alloc(CHUNK, i));
+    }
+    await settle();
+    expectChunks(Buffer.concat(first), 0, HALF);
+
+    view.stream.off('data', reader);
+    for (let i = HALF; i < CHUNKS; i += 1) {
+      source.write(Buffer.alloc(CHUNK, i));
+    }
+    source.end();
+    await settle();
+    return { source, view, first };
+  }
+
+  it('keeps the rest of the output for a later reader, every byte once and in order', async () => {
+    const { source, view, first } = await detachedHalfway();
+
+    expect(source.readableEnded).toBe(true);
+    // Nothing has been read since the reader detached, so the view cannot have ended.
+    expect(view.stream.readableEnded).toBe(false);
+    const rest = await readAll(view.stream);
+
+    expectChunks(rest, HALF, CHUNKS);
+    expect(Buffer.concat(first).length + rest.length).toBe(TOTAL);
+    await view.drained;
+  });
+
+  it('fails with UnreadOutputLimitError when the rest passes the bound, and drains the pipe', async () => {
+    const { source, view } = await detachedHalfway({ maxUnreadBytes: 64 * 1024 });
+
+    expect(source.readableEnded).toBe(true);
+    expect(view.stream.errored).toBeInstanceOf(UnreadOutputLimitError);
+    await expect(iterateAll(view.stream)).rejects.toBeInstanceOf(UnreadOutputLimitError);
+    await view.drained;
+  });
 });
