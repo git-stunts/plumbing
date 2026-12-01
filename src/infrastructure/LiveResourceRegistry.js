@@ -35,6 +35,7 @@ export default class LiveResourceRegistry {
     this._host = host;
     this._resources = new Set();
     this._listening = false;
+    this._listeningForExit = false;
     this._signalHandlers = new Map(
       TERMINATING_SIGNALS.map((signal) => [signal, () => this._onSignal(signal)])
     );
@@ -124,10 +125,13 @@ export default class LiveResourceRegistry {
         for (const resource of resources) {
           this._resources.add(resource);
         }
-        // Listen again once this delivery is over: Deno calls the listeners
-        // of a live set, so one added back now would be called again for the
-        // same signal, and again, without end. A resource removed meanwhile
-        // leaves nothing to listen for.
+        // The exit hook comes back now: a later listener in this same
+        // delivery may end the process (Deno.exit() fires unload).
+        this._listenForExit();
+        // Signals are listened for again once this delivery is over: Deno
+        // calls the listeners of a live set, so one added back now would be
+        // called again for the same signal, and again, without end. A
+        // resource removed meanwhile leaves nothing to listen for.
         queueMicrotask(() => {
           if (this._resources.size > 0) {
             this._listen();
@@ -144,6 +148,7 @@ export default class LiveResourceRegistry {
 
   /** @private */
   _listen() {
+    this._listenForExit();
     if (this._listening) {
       return;
     }
@@ -155,11 +160,23 @@ export default class LiveResourceRegistry {
         // A platform without this signal (Windows) cannot deliver it either.
       }
     }
+  }
+
+  /** @private */
+  _listenForExit() {
+    if (this._listeningForExit) {
+      return;
+    }
+    this._listeningForExit = true;
     this._host.onExit(this._exitHandler);
   }
 
   /** @private */
   _unlisten() {
+    if (this._listeningForExit) {
+      this._listeningForExit = false;
+      this._host.offExit(this._exitHandler);
+    }
     if (!this._listening) {
       return;
     }
@@ -171,6 +188,5 @@ export default class LiveResourceRegistry {
         // It was never added.
       }
     }
-    this._host.offExit(this._exitHandler);
   }
 }

@@ -255,6 +255,27 @@ describe('Deno signal tracking, hardened', () => {
     expect(command.got).toEqual(['SIGINT', 'SIGTERM', 'exit']);
   });
 
+  it('still stops a surviving command when an application listener exits the process in the same delivery', () => {
+    // Automated review of git-stunts/plumbing#36, round 2, C3: the unload hook
+    // was restored only after the delivery, so a Deno.exit() from a later
+    // listener in it fired unload with nothing of plumbing's listening.
+    const deno = standInDeno();
+    const raw = deno.addSignalListener;
+    const scope = new EventTarget();
+    const registry = new LiveResourceRegistry(new DenoSignalHost(deno, scope));
+    deno.addSignalListener = (signal, listener) => raw.call(deno, signal, listener);
+    const command = resource();
+    registry.add(command);
+    // Added after plumbing's listener, through the replacement; it stands in
+    // for Deno.exit(0), which fires unload.
+    deno.addSignalListener('SIGINT', () => scope.dispatchEvent(new Event('unload')));
+
+    deno.deliver('SIGINT');
+
+    expect(deno.exited).toEqual([]);
+    expect(command.got).toEqual(['SIGINT', 'exit']);
+  });
+
   it('forwards a signal once per delivery when it keeps tracking a command after a refused self-signal', async () => {
     const deno = standInDeno();
     const raw = deno.addSignalListener;
