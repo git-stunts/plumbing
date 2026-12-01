@@ -3,6 +3,7 @@
  */
 
 import GitPlumbingError from './GitPlumbingError.js';
+import PlumbingErrorCode from './PlumbingErrorCode.js';
 
 /**
  * Error thrown when a prohibited git flag is detected
@@ -19,5 +20,6 @@ export default class ProhibitedFlagError extends GitPlumbingError {
     const message = details.message || defaultMessage;
     super(message, operation, { flag, ...details });
     this.name = 'ProhibitedFlagError';
+    this.code = PlumbingErrorCode.PROHIBITED_FLAG;
   }
 }

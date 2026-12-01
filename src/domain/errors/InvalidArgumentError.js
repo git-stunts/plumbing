@@ -3,6 +3,7 @@
  */
 
 import GitPlumbingError from './GitPlumbingError.js';
+import PlumbingErrorCode from './PlumbingErrorCode.js';
 
 /**
  * Error thrown when an argument passed to a function is invalid
@@ -16,5 +17,6 @@ export default class InvalidArgumentError extends GitPlumbingError {
   constructor(message, operation, details = {}) {
     super(message, operation, details);
     this.name = 'InvalidArgumentError';
+    this.code = PlumbingErrorCode.INVALID_ARGUMENT;
   }
 }

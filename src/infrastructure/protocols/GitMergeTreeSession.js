@@ -1,6 +1,8 @@
 import GitPlumbingError from '../../domain/errors/GitPlumbingError.js';
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
+import isPlumbingError from '../../domain/errors/isPlumbingError.js';
+import PlumbingErrorCode from '../../domain/errors/PlumbingErrorCode.js';
 import SessionTerminatedError from '../../domain/errors/SessionTerminatedError.js';
 import UnsupportedCapabilityError from '../../domain/errors/UnsupportedCapabilityError.js';
 import GitSha from '../../domain/value-objects/GitSha.js';
@@ -273,7 +275,7 @@ export default class GitMergeTreeSession {
  * @returns {boolean}
  */
 function stoppedAnswering(error) {
-  return error instanceof GitProtocolError && error.details?.reason === 'end-of-output';
+  return isPlumbingError(error, PlumbingErrorCode.GIT_PROTOCOL_ERROR) && error.details?.reason === 'end-of-output';
 }
 
 /**

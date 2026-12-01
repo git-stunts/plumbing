@@ -1,4 +1,5 @@
 import GitPlumbingError from './GitPlumbingError.js';
+import PlumbingErrorCode from './PlumbingErrorCode.js';
 
 /**
  * Raised when Git reports that a requested object does not exist.
@@ -12,9 +13,10 @@ export default class GitObjectMissingError extends GitPlumbingError {
   constructor(objectName, operation, details = {}) {
     super(`Git object is missing: ${objectName}`, operation, {
       ...details,
-      code: 'GIT_OBJECT_MISSING',
+      code: PlumbingErrorCode.GIT_OBJECT_MISSING,
       objectName,
     });
     this.name = 'GitObjectMissingError';
+    this.code = PlumbingErrorCode.GIT_OBJECT_MISSING;
   }
 }
