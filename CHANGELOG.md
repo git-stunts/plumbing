@@ -83,11 +83,12 @@ command or session completes and what a timeout reports.
   listener for the signal, plumbing then removes its listeners and raises the
   signal again on the current process, so the process ends as it would have
   without plumbing. If the application has its own listener, `once()` ones
-  included, plumbing does not raise it again on Node and Bun; Deno cannot tell
-  (git-stunts/plumbing#35), so an application listener sees the signal twice.
+  included, plumbing does not raise it again (on Deno, see the next entry).
   On process exit (`unload` on Deno) plumbing sends `SIGTERM` to every live
   group synchronously; a helper that ignores `SIGTERM` can keep running. The
   listeners are removed when the last command completes.
+- **Deno sees the application's own signal listeners**: Deno has no way to count signal listeners, so plumbing wraps `Deno.addSignalListener` and `Deno.removeSignalListener` when it is loaded and records the listeners the application adds through them. A listener that removes itself as it runs, as `once()` would, still counts for that delivery. With such a listener, plumbing forwards the signal to its groups but does not raise it again, so the application's listener no longer sees it twice, and under a scoped `--allow-run` an application that handles `SIGINT` is no longer exited with status 130. Listeners added before plumbing is loaded cannot be seen (git-stunts/plumbing#35).
+- **A Node reader that detaches mid-read no longer stalls the child**: If a reader removed its `data` or `readable` listener while the pipe was paused for it, the pipe stayed paused and the child stalled on a full pipe until its deadline, or forever without one. The pipe now resumes when the last reader leaves, and the rest of the output goes to the bounded buffer for a later reader (git-stunts/plumbing#35).
 - **Completion never waits on output nobody reads**: Both output pipes are
   drained continuously. While nobody reads stdout, the runner keeps up to
   10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; a reader that reads
