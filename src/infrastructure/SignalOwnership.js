@@ -15,6 +15,11 @@ export const TERMINATING_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']
  * The shape of the shared registry. A change to that shape takes a new
  * version, so a copy of plumbing never reuses a registry it does not
  * understand.
+ *
+ * Declarations (`declareSignalHandler`) live in this registry. A future
+ * version 2 must carry forward the declarations held in version 1, and keep
+ * honouring them, or an application's declaration made through an older copy
+ * of plumbing would be lost.
  */
 export const SIGNAL_REGISTRY_VERSION = 1;
 

@@ -64,17 +64,17 @@ function blindTracker(deno, add, remove) {
  * Deno has no way to count signal listeners (git-stunts/plumbing#35), so this
  * replaces `addSignalListener` and `removeSignalListener` on the namespace,
  * once per version, with functions that call through to the ones they replace
- * and record the listeners the application adds.
+ * and record the listeners the application adds. Plumbing registers nothing
+ * with Deno for this, so it never changes what a signal does.
  *
  * - Deno holds the application's own function, so a `removeSignalListener`
  *   saved before plumbing loaded still removes it. Plumbing does not see that
- *   removal and keeps counting the listener, which errs towards not ending the
- *   process.
- * - While the application has a listener for a signal, plumbing keeps one of
- *   its own, added just before the application's first. Deno calls a signal's
- *   listeners synchronously in the order they were added, so this one records,
- *   for the rest of the turn, that the application listened at delivery; a
- *   listener that removes itself as it runs, as `once()` would, still counts.
+ *   removal and keeps counting the listener while it runs a command, which
+ *   errs towards not ending the process.
+ * - A listener removed through the wrapper still counts for the rest of the
+ *   turn. Deno calls a signal's listeners synchronously in one turn, so a
+ *   listener that removes itself as it runs, as `once()` would, still counts
+ *   for that delivery, whether it ran before plumbing's listener or after.
  * - Listeners marked as plumbing's own (by any copy or version of plumbing)
  *   are passed through and not recorded.
  * - A namespace that cannot be changed (frozen, or read-only functions) is
@@ -97,69 +97,29 @@ export function trackSignalListeners(deno, { version = SIGNAL_REGISTRY_VERSION }
   const remove = deno.removeSignalListener;
   /** signal -> the application's listeners */
   const listeners = new Map();
-  /** signal -> plumbing's listener that runs before the application's */
-  const sentinels = new Map();
-  const delivered = new Set();
+  /** Signals an application listener was removed from in the current turn. */
+  const removedThisTurn = new Set();
 
   const counted = (signal) => listeners.get(signal)?.size ?? 0;
-
-  const sentinelFor = (signal) =>
-    markPlumbingListener(() => {
-      if (counted(signal) > 0 && !delivered.has(signal)) {
-        delivered.add(signal);
-        queueMicrotask(() => delivered.delete(signal));
-      }
-    });
-
-  const track = (signal, listener) => {
-    if (!sentinels.has(signal)) {
-      const sentinel = sentinelFor(signal);
-      add.call(deno, signal, sentinel);
-      sentinels.set(signal, sentinel);
-    }
-    if (!listeners.has(signal)) {
-      listeners.set(signal, new Set());
-    }
-    listeners.get(signal).add(listener);
-  };
-
-  const untrack = (signal, listener) => {
-    const own = listeners.get(signal);
-    if (!own?.delete(listener) || own.size > 0) {
-      return;
-    }
-    const sentinel = sentinels.get(signal);
-    sentinels.delete(signal);
-    if (sentinel) {
-      remove.call(deno, signal, sentinel);
-    }
-  };
-
   const tracked = (listener) => typeof listener === 'function' && !isPlumbingListener(listener);
 
   function addSignalListener(signal, listener) {
-    if (!tracked(listener)) {
-      return add.call(deno, signal, listener);
-    }
-    const isNew = !listeners.get(signal)?.has(listener);
-    if (isNew) {
-      track(signal, listener);
-    }
-    try {
-      return add.call(deno, signal, listener);
-    } catch (error) {
-      if (isNew) {
-        untrack(signal, listener);
+    const result = add.call(deno, signal, listener);
+    if (tracked(listener)) {
+      if (!listeners.has(signal)) {
+        listeners.set(signal, new Set());
       }
-      throw error;
+      listeners.get(signal).add(listener);
     }
+    return result;
   }
   addSignalListener[WRAPS] = add;
 
   function removeSignalListener(signal, listener) {
     const result = remove.call(deno, signal, listener);
-    if (tracked(listener)) {
-      untrack(signal, listener);
+    if (tracked(listener) && listeners.get(signal)?.delete(listener) && !removedThisTurn.has(signal)) {
+      removedThisTurn.add(signal);
+      queueMicrotask(() => removedThisTurn.delete(signal));
     }
     return result;
   }
@@ -171,7 +131,7 @@ export function trackSignalListeners(deno, { version = SIGNAL_REGISTRY_VERSION }
       installed: true,
       add: (signal, handler) => add.call(deno, signal, handler),
       remove: (signal, handler) => remove.call(deno, signal, handler),
-      handles: (signal) => delivered.has(signal) || counted(signal) > 0,
+      handles: (signal) => counted(signal) > 0 || removedThisTurn.has(signal),
       /** Whether new listeners still pass through plumbing. */
       sees: () =>
         reaches(deno.addSignalListener, addSignalListener) && reaches(deno.removeSignalListener, removeSignalListener),
