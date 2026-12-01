@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: An empty or whitespace-only answer to `git rev-parse --show-object-format` is no longer read as a SHA-1 repository. No git prints nothing: git 2.29 and later print `sha1` or `sha256`, and older git prints the option back, which is still read as `sha1`. An empty answer comes from a custom runner or `plumbing` object that returns `''` for calls it does not handle, and reading it as `sha1` and remembering it let a 40-digit id through to git in a SHA-256 repository, where git expands it as an abbreviation. `updateRef()`, and `writeTree()` and `writeCommit()` given object ids, now refuse it with an `UnsupportedCapabilityError`, run no write, and read the format again on the next call. A custom runner that relied on `''` meaning SHA-1 must answer the repository's format, `sha1` or `sha256`, or let git answer (git-stunts/plumbing#47).
+
 ### Security
 
 - **Tree entry paths cannot inject entries into `git mktree`**: a tree entry path holding a newline or a NUL byte is now a `ValidationError`, from `GitTreeEntry`, `GitTree`, `GitTreeBuilder` and `createCommitFromFiles()`, before any git runs. `git mktree` reads one entry per line, so a newline let a caller-supplied path such as `"a\n160000 commit <id>\tsmuggled"` end its line early and write an entry the caller never supplied, and a NUL byte cut the name git kept. `writeTree()` checks every path again as it serializes the tree, so a path written into an entry after it was built is refused too, and `createCommitFromFiles()` checks every file path before it writes any blob. Every path that was accepted before and holds neither byte is still accepted (git-stunts/plumbing#84).

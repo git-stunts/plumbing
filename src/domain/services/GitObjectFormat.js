@@ -54,9 +54,11 @@ function remembered(plumbing) {
 
 /**
  * What git before 2.29 prints for `rev-parse --show-object-format`: it does
- * not know the option and prints it back, or prints nothing.
+ * not know the option and prints it back. No git prints nothing; an empty
+ * answer comes from a custom runner and is not a format
+ * (git-stunts/plumbing#47).
  */
-const PRE_2_29_ANSWERS = Object.freeze(['--show-object-format', '']);
+const PRE_2_29_ANSWERS = Object.freeze(['--show-object-format']);
 
 /**
  * A repository names its objects in one format, `sha1` or `sha256`
@@ -115,10 +117,11 @@ export default class GitObjectFormat {
   /**
    * The format in git's whole answer to `rev-parse --show-object-format`.
    * git 2.29 and later print `sha1` or `sha256`. git before 2.29 does not
-   * know the option and prints it back (or nothing); SHA-256 repositories
-   * need git 2.29 or later, so exactly those two answers, after trimming, are
-   * `sha1`. Every other answer is returned as it is, for `requireKnown()` to
-   * refuse: another spelling (git prints lowercase), extra lines, an error.
+   * know the option and prints it back; SHA-256 repositories need git 2.29
+   * or later, so exactly that answer, after trimming, is `sha1`. Every other
+   * answer is returned trimmed, for `requireKnown()` to refuse: an empty one
+   * (no git prints nothing; a custom runner might), another spelling (git
+   * prints lowercase), extra lines, an error.
    * Only the cached read uses this; the combined reads of changedFiles() (git
    * 2.41 or later) and merge-tree sessions (git 2.43 or later) accept `sha1`
    * and `sha256` alone.
