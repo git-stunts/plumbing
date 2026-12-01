@@ -51,14 +51,24 @@ export default class ByteReader {
    * @returns {Promise<Uint8Array>}
    */
   async readLine(maxBytes = DEFAULT_MAX_LINE_BYTES) {
+    return await this.readUntil(0x0a, maxBytes);
+  }
+
+  /**
+   * Reads one record ending in `delimiter`, without the delimiter.
+   * @param {number} delimiter - A byte value, such as 0 for NUL.
+   * @param {number} [maxBytes=DEFAULT_MAX_LINE_BYTES]
+   * @returns {Promise<Uint8Array>}
+   */
+  async readUntil(delimiter, maxBytes = DEFAULT_MAX_LINE_BYTES) {
     while (true) {
-      const newline = this._indexOf(0x0a);
-      if (newline !== -1) {
-        if (newline > maxBytes) {
+      const end = this._indexOf(delimiter);
+      if (end !== -1) {
+        if (end > maxBytes) {
           throw this._lineLimitError(maxBytes);
         }
-        const result = new Uint8Array(newline);
-        this._consume(newline, result);
+        const result = new Uint8Array(end);
+        this._consume(end, result);
         this._consume(1);
         return result;
       }
@@ -100,7 +110,8 @@ export default class ByteReader {
     if (next.done) {
       throw new GitProtocolError(
         'Git process closed before completing its response',
-        'ByteReader._readChunk'
+        'ByteReader._readChunk',
+        { reason: 'end-of-output' }
       );
     }
     const chunk =

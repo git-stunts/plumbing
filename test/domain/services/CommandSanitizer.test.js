@@ -216,6 +216,46 @@ describe('CommandSanitizer', () => {
       });
     });
 
+    describe('merge-tree command', () => {
+      it('allows only the flags the merge-tree session uses', () => {
+        expect(() => sanitizer.sanitize([
+          '--attr-source=0123456789abcdef0123456789abcdef01234567',
+          'merge-tree',
+          '--write-tree',
+          '--stdin',
+          '-z',
+          '--name-only',
+          '--no-messages',
+          '--allow-unrelated-histories'
+        ])).not.toThrow();
+      });
+
+      it('rejects merge-tree flags the session does not use', () => {
+        expect(() => sanitizer.sanitize(['merge-tree', '--write-tree', '-X', 'ours', 'a', 'b']))
+          .toThrow(ProhibitedFlagError);
+        expect(() => sanitizer.sanitize(['merge-tree', '--write-tree', '--merge-base=HEAD', 'a', 'b']))
+          .toThrow(ProhibitedFlagError);
+      });
+    });
+
+    describe('diff-tree command', () => {
+      it('allows the global --attr-source before diff-tree, as changedFiles() passes it', () => {
+        expect(() => sanitizer.sanitize([
+          '--attr-source=0123456789abcdef0123456789abcdef01234567',
+          'diff-tree',
+          '-r',
+          '-z',
+          '--raw',
+          '--numstat',
+          '--no-abbrev',
+          '-M',
+          '-l0',
+          '0123456789abcdef0123456789abcdef01234567',
+          '89abcdef0123456789abcdef0123456789abcdef'
+        ])).not.toThrow();
+      });
+    });
+
     describe('other commands have no additional restrictions', () => {
       it('allows any flags for rev-parse', () => {
         expect(() => sanitizer.sanitize(['rev-parse', '--show-toplevel'])).not.toThrow();

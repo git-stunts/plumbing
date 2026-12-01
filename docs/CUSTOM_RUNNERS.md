@@ -34,11 +34,57 @@ The `exitPromise` must resolve to:
 
 ```typescript
 {
-  code: number;      // Exit code (0 for success)
-  stderr: string;    // Captured stderr content
-  timedOut: boolean; // Whether the process was killed due to timeout
+  code: number;                  // Exit code (0 for success; never 0 after a timeout)
+  stderr: string;                // Captured stderr content
+  timedOut: boolean;             // Whether the call was stopped at its deadline
+  signal?: string | null;        // The signal the leader died of, whoever sent it
+  groupSignalError?: Error;      // Set when a signal to the process group was refused
 }
 ```
+
+A process is complete when it has exited **and** both of its output pipes have
+ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential
+helpers), and a helper that outlives git keeps the pipe open, so exit alone is
+not completion.
+
+The built-in runners keep to these rules:
+
+- **Process groups.** Each command starts as the leader of a new process group.
+  At the deadline the runner sends `SIGKILL` to the whole group and ends both
+  pipes, so a reader sees the end of stdout and `exitPromise` resolves with
+  `timedOut: true`. After a `SIGKILL`, or once the command has completed, the
+  group id is never signalled again: the leader may have been reaped and its
+  id reused.
+- **`signal` and `code`.** `signal` is the signal the leader died of, whoever
+  sent it. A deadline that kills git reports `timedOut: true` and
+  `signal: "SIGKILL"`, with `code` 137 on Bun and Deno and 1 on Node. A deadline
+  that fires after git has exited, while a helper holds a pipe, reports
+  `timedOut: true`, `signal: null` and a nonzero `code`. A process killed by a
+  signal of its own reports `timedOut: false` and that `signal`.
+- **Unread output.** Both pipes are drained continuously, so completion never
+  waits on output nobody reads. While nobody reads `stdoutStream`, the runner
+  keeps up to 10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; past that
+  the stream fails with `UnreadOutputLimitError`
+  (`UNREAD_OUTPUT_LIMIT_EXCEEDED`) and the rest is discarded, so the command
+  still finishes. A reader that is reading sets the pace, as a pipe would,
+  with a bounded read-ahead whose size depends on the runtime. Awaiting `exitPromise` before reading is safe
+  for outputs up to the bound; for larger outputs, read the stream to its end
+  (or destroy it) first, as `GitStream.collect()` does.
+- **The parent.** Because each command leads its own group, a terminal's
+  Ctrl-C does not reach it directly. While any command runs, plumbing listens
+  for `SIGINT`, `SIGTERM` and `SIGHUP`. Each one sends the same signal to every
+  live group, removes plumbing's listeners, and raises the signal again on the
+  current process, so the process ends exactly as it would have. On Node and
+  Bun it does not raise the signal again when the application has a listener
+  of its own; Deno cannot tell, so an application's listener sees it twice. On
+  exit (`unload` on Deno) plumbing sends `SIGTERM` to every live group.
+- **Windows** has no process groups: the runners signal the leader alone, and
+  helpers git started are not stopped.
+- **Deno permissions.** Signalling a group (`Deno.kill(-pid)`) needs unscoped
+  `--allow-run`. With a scoped one, such as `--allow-run=git`, Deno refuses it:
+  the leader alone is signalled and the result carries `groupSignalError` (a
+  `NotCapable` error), so helpers can outlive a deadline. Re-raising a signal
+  needs it too; without it plumbing exits with `128 + signal number` instead.
 
 ## Example: Implementing an SSH Runner
 
@@ -98,6 +144,7 @@ interface SessionRunnerResult {
     signal?: string | null;
     terminated?: boolean;
     timedOut: boolean;
+    groupSignalError?: Error;
   }>;
   write(bytes: Uint8Array): Promise<void>;
   closeInput(): Promise<void>;
@@ -108,8 +155,51 @@ interface SessionRunnerResult {
 `write()` must honor runtime backpressure. `closeInput()` and `terminate()` must
 be idempotent. `finished` must settle exactly once after success, timeout,
 termination, or early process exit, and stderr collection must stay bounded.
+The built-in session runners keep the same rules as `run()`: at the session's
+`timeout` they stop the whole group and end both pipes. `terminate()` sends
+`SIGTERM` to the whole group and does not escalate. It ends stdout at once, and
+stderr once git has exited, so `finished` settles once git exits after that
+`SIGTERM`, even when the output was never read. A session without a `timeout`
+whose git ignores `SIGTERM` keeps `finished` pending, and so does one waiting on
+a helper that holds a pipe, until `terminate()`.
 Spawn failures are represented by a completed session with a nonzero code and
 an `error`; they do not bypass the `finished` contract.
+
+### Isolated sessions
+
+`SessionRunnerOptions` may also carry `isolation: { gitDir, objectDirectory }`.
+Plumbing sets it only for its own sessions that must not read user
+configuration (`openMergeTreeSession()`); `openSession()` never passes it. A
+runner that honours it sets these variables last, after the inherited
+environment and the caller's overrides, and removes `XDG_CONFIG_HOME`:
+
+| Variable | Value |
+| --- | --- |
+| `GIT_DIR` | `isolation.gitDir`, a plumbing-owned directory whose configuration is the only one git reads |
+| `GIT_OBJECT_DIRECTORY` | `isolation.objectDirectory`, the repository's object store |
+| `GIT_CONFIG_GLOBAL` | `/dev/null` |
+| `GIT_CONFIG_NOSYSTEM` | `1` |
+| `GIT_ATTR_NOSYSTEM` | `1` |
+
+_Table 1. The environment of an isolated session. The built-in runners apply it with `EnvironmentPolicy.isolate()`._
+
+It then declares the capability on its session port:
+
+```javascript
+import { SESSION_ISOLATION } from '@git-stunts/plumbing';
+
+class SshRunner {
+  static capabilities = [SESSION_ISOLATION]; // read by ShellRunnerFactory.createPorts()
+  // ...
+}
+
+// Or, for an injected function:
+openSession.capabilities = [SESSION_ISOLATION];
+```
+
+A session port without the capability makes an isolated session an
+`UnsupportedCapabilityError`, so a runner that would ignore the option never
+runs it unisolated.
 
 Registering a class that implements both methods makes both ports available:
 

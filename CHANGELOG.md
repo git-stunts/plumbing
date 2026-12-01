@@ -7,15 +7,140 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The next release is 4.0.0: the entries marked **BREAKING** change how a
+command or session completes and what a timeout reports.
+
 ### Added
 
+- **Typed changed-files read**: `changedFiles({ base, head, renames, attributesFrom })`
+  returns one validated `GitChangedFile` per file changed between two
+  commits, from one isolated
+  `git --attr-source=<attributesFrom> diff-tree -r -z --raw --numstat --no-abbrev`:
+  its status (`A`, `M`, `D`, `R`, `C`, `T`), rename or copy score, both modes
+  and object ids, and its line counts. A rename is one entry with
+  `previousPath`; a binary file is `binary: true` with `null` counts;
+  `pathBytes` and `previousPathBytes` keep paths that are not UTF-8 exact and
+  return copies. The answer depends only on the commits: git runs with the
+  merge-tree session's isolation (no global, system or repository
+  configuration or attributes, no working tree) with `core.bigFileThreshold`
+  pinned and `-l0`, and attributes come from `attributesFrom` (default
+  `head`). git's own configuration does reach plumbing commands such as
+  `diff-tree` (`diff.renameLimit`, `diff.<driver>.binary`, `core.*`); the
+  isolation, not the choice of plumbing command, is what keeps it out.
+  `RENAME_DETECTION_SKIPPED`, `GIT_STDERR_WARNING`, `GIT_OBJECT_MISSING`,
+  `GIT_DIFF_TREE_FAILED` and `OUTPUT_LIMIT_EXCEEDED` name the failures.
+  Needs git 2.41 or later (git-stunts/plumbing#28).
+- **Batched, isolated merge answers**: `openMergeTreeSession({ attributesFrom })`
+  answers each `mergeMany()` batch with one
+  `git merge-tree --write-tree --stdin -z --name-only` process and returns
+  typed `GitMergeResult` values (`clean` with a tree,
+  `conflicted` with a tree and its paths, possibly none). Plumbing runs it with
+  no user configuration: no global or system configuration or attributes,
+  `core.attributesFile=/dev/null`, and a plumbing-owned git directory in place
+  of the repository's, so the clone's configuration and `info/attributes` do
+  not reach a merge, while the committed `.gitattributes` at `attributesFrom`
+  do (`--attr-source`). Replace refs and `info/grafts` are therefore ignored,
+  and `core.sharedRepository` is not honoured. It needs git 2.43 or later
+  (`merge-tree --stdin` arrived in 2.39 and `--attr-source` in 2.41, but 2.41
+  and 2.42 crash on the two together; git commit e95bafc52f). An older git, a
+  SHA-256 repository, a shallow clone, a partial clone, or a session runner
+  without the new `isolation` capability is an `UnsupportedCapabilityError` at
+  open (git-stunts/plumbing#27).
+- `terminate()` on a merge-tree session rejects the running and every queued
+  call with the new `SessionTerminatedError` (`SESSION_TERMINATED`). A failure
+  plumbing raised itself (`OUTPUT_LIMIT_EXCEEDED`, `GIT_PROTOCOL_ERROR`) keeps
+  its code when git also wrote to stderr; git dying of a signal is
+  `MERGE_TREE_FAILED`.
+- The plumbing-owned git directory is held in the live-resource registry, so
+  it is removed when the process exits or is signalled with a session open.
+- `CommandSanitizer` allows `merge-tree` with the session's flags only.
+- Session runners accept an optional `isolation` option and declare it through
+  `sessionRunner.capabilities`; `ByteReader.readUntil()` reads NUL-terminated
+  fields.
 - **Geometric Repack**: The command sanitizer now accepts exactly one `repack`
   form, `repack --geometric=2 -d`, with the two flags in either order. It
   refuses every other form: positional arguments, `--`, global options before
   the command, other flags such as `-a`, `-A`, `--cruft`, or
   `--unpack-unreachable`, other geometric factors, and repeated flags.
   `repack` is in the static allowlist, so callers do not need
-  `CommandSanitizer.allow()`.
+  `CommandSanitizer.allow()` (git-stunts/plumbing#26).
+
+### Fixed
+
+- **Deadlines stop the whole process group**: The Node, Bun, and Deno runners
+  start each command as the leader of a new process group. At the deadline of
+  `run()` or of a session opened with a `timeout`, they send `SIGKILL` to the
+  group, so helpers git started (remote helpers, hooks, pagers, credential
+  helpers) stop with it, and they end both output pipes, so a pipe held open
+  by any process no longer holds the caller past the deadline
+  (git-stunts/plumbing#29). `terminate()` sends `SIGTERM` to the group.
+- **Git does not outlive its parent**: Because each command leads its own
+  group, a terminal's Ctrl-C no longer reaches it directly. While any command
+  or session runs, plumbing listens for `SIGINT`, `SIGTERM` and `SIGHUP`
+  (`Deno.addSignalListener` on Deno), first among the process's listeners. It
+  sends the same signal to every live group, and the groups stay tracked, so a
+  group that survives that signal still receives a later one. With no other
+  listener for the signal, plumbing then removes its listeners and raises the
+  signal again on the current process, so the process ends as it would have
+  without plumbing. If the application has its own listener, `once()` ones
+  included, plumbing does not raise it again on Node and Bun; Deno cannot tell
+  (git-stunts/plumbing#35), so an application listener sees the signal twice.
+  On process exit (`unload` on Deno) plumbing sends `SIGTERM` to every live
+  group synchronously; a helper that ignores `SIGTERM` can keep running. The
+  listeners are removed when the last command completes.
+- **Completion never waits on output nobody reads**: Both output pipes are
+  drained continuously. While nobody reads stdout, the runner keeps up to
+  10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; a reader that reads
+  sets the pace itself, with a bounded read-ahead whose size depends on the
+  runtime. A terminated session whose
+  output was never read, a Bun session that exits with output unread, and a
+  `run()` whose caller awaits `exitPromise` before reading no longer hang or
+  wait for the deadline. `terminate()` releases stdout at once and stderr once
+  git has exited.
+- **Input a command never reads**: A `run()` whose child exits without reading
+  its `input` reports the child's exit status. Node no longer crashes on an
+  unhandled `EPIPE`, Bun no longer leaves an unhandled rejection, and Deno no
+  longer writes the input before arming the deadline.
+- **Timeouts say so**: An `execute()` stopped at its deadline fails with
+  `Git command timed out (code …)` and `details.timedOut: true`, and is not
+  retried, instead of presenting the kill's exit code as git's own failure.
+- **No group id is signalled twice**: After `SIGKILL` reached a group, or
+  after the command completed, its id is never signalled again, so a reused
+  pid is never signalled; `terminate()` after a deadline does nothing.
+
+### Changed
+
+- **BREAKING**: A command or session is complete when it has exited and both
+  of its pipes have ended, not at exit alone. A helper that outlives git and
+  holds a pipe now makes the call time out at its deadline, with
+  `timedOut: true` and a nonzero `code`, instead of hanging. A session without
+  a `timeout` waits for such a helper until `terminate()`.
+- **BREAKING**: More than 10 MiB of stdout arriving while nobody reads it fails
+  the stream with `UnreadOutputLimitError` (`UNREAD_OUTPUT_LIMIT_EXCEEDED`);
+  the rest is discarded so the command still finishes. On Bun the runner used
+  to buffer without bound; on Node the call used to wait for its deadline.
+- **BREAKING**: Timeout codes. A deadline that kills git now reports the
+  runtime's code for a `SIGKILL`ed process: `137` on Bun and Deno (it was `1`
+  with stderr `Command timed out`), still `1` on Node. `signal` is the signal
+  the leader died of, whoever sent it: a deadline that kills git reports
+  `timedOut: true` with `signal: "SIGKILL"`; a deadline that fires after git
+  had exited, while a helper held a pipe, reports `timedOut: true` with git's
+  own exit and `signal: null`, and a nonzero `code`. A process killed by a
+  signal of its own reports `timedOut: false` and that `signal` from every
+  runner and from sessions on Bun.
+- **BREAKING**: On Bun and Deno, `run()` stderr is the bounded text the
+  process wrote (no longer the literal `Command timed out` on a timeout).
+- A result whose group signal was refused carries `groupSignalError`, and the
+  leader alone was signalled. Deno needs unscoped `--allow-run` to signal a
+  group (`Deno.kill(-pid)`); with a scoped one (`--allow-run=git`) every
+  deadline and `terminate()` reports it.
+- On Windows there are no process groups: the runners signal git alone, as
+  before, and helpers git started are not stopped.
+- The Node test image is `node:20-trixie-slim` (git 2.47.3), like the Bun and
+  Deno images; `node:20-slim` installed git 2.39.5.
+- The tests that start a support script build its path with `fileURLToPath`,
+  so they pass in a checkout whose path contains a space or other
+  percent-encoded character.
 
 ## [3.3.3] - 2026-11-01
 

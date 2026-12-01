@@ -23,6 +23,8 @@ export default class GitErrorClassifier {
    * @param {Object} options
    * @param {number} options.code
    * @param {string} options.stderr
+   * @param {boolean} [options.timedOut=false] - Whether the runner stopped the command at its deadline.
+   * @param {string|null} [options.signal=null] - The signal the command died of, if any.
    * @param {string[]} options.args
    * @param {string} [options.stdout]
    * @param {string} options.traceId
@@ -30,7 +32,17 @@ export default class GitErrorClassifier {
    * @param {string} options.operation
    * @returns {GitPlumbingError}
    */
-  classify({ code, stderr, args, stdout, traceId, latency, operation }) {
+  classify({ code, stderr, timedOut = false, signal = null, args, stdout, traceId, latency, operation }) {
+    // 0. A command stopped at its deadline failed because of the deadline,
+    // whatever its exit code and stderr; it is not retried.
+    if (timedOut) {
+      return new GitPlumbingError(
+        `Git command timed out (code ${code}${signal ? `, ${signal}` : ''})`,
+        operation,
+        { args, stderr, stdout, code, signal, timedOut: true, traceId, latency }
+      );
+    }
+
     // 1. Check custom rules first
     for (const rule of this.customRules) {
       if (rule.test(code, stderr)) {

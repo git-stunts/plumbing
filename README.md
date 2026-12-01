@@ -92,6 +92,50 @@ for await (const chunk of stream) {
 await stream.finished;
 ```
 
+### Changed Files Between Two Commits
+
+`changedFiles()` returns one typed, validated `GitChangedFile` per file changed
+between two commits: its status, both modes and both object ids, and its added
+and removed line counts. It runs one
+`git --attr-source=<attributesFrom> diff-tree -r -z --raw --numstat` and
+decodes git's `-z` records itself, so no caller parses git's text:
+
+```javascript
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-repo' });
+const files = await plumbing.changedFiles({ base: baseSha, head: headSha });
+
+for (const { status, path, previousPath, mode, previousMode, added, removed, binary } of files) {
+  // status is A, M, D, R, C or T. A rename is one entry with status R, a
+  // similarity score and previousPath, never a removal plus an addition.
+  // mode and previousMode tell a gitlink (160000), a symlink (120000) and a
+  // mode change (100644 to 100755) apart. A binary file is binary: true with
+  // added and removed both null.
+}
+```
+
+The answer depends only on the two commits. git runs isolated as the merge-tree
+session does: no global or system configuration, no system attributes, and a
+plumbing-owned git directory in place of the repository's, so neither the
+repository's configuration, its `info/attributes`, `core.attributesFile`, nor
+the working tree's `.gitattributes` is read; `core.bigFileThreshold` is pinned
+to git's default. Attributes come from the committed `.gitattributes` of
+`attributesFrom`, `head` by default, which must exist (`GIT_OBJECT_MISSING`
+otherwise: git itself would silently ignore it).
+
+`renames` defaults to `true` (`-M -l0`, so no `diff.renameLimit` skips
+detection); `renames: false` passes `--no-renames`. git's stderr is never
+dropped: a git that says rename detection was skipped fails with
+`RENAME_DETECTION_SKIPPED`, and any other warning on a successful run with
+`GIT_STDERR_WARNING`. A missing commit or blob is a `GitObjectMissingError`
+(`GIT_OBJECT_MISSING`); any other git failure is `GIT_DIFF_TREE_FAILED`.
+`path` is the path decoded as UTF-8; `pathBytes` (and `previousPathBytes`) hold
+the exact bytes git named, as a fresh copy on every read. The output is bounded
+by `maxBytes` (default 10 MiB; past it, `OUTPUT_LIMIT_EXCEEDED`) and git's
+process by `timeout` (default 120 s). It needs git 2.41 or later
+(`--attr-source`), a SHA-1 repository, and a session runner that declares the
+`isolation` capability; anything else is an `UnsupportedCapabilityError`.
+Working-tree diffs, patches and pathspecs are not offered.
+
 ### Persistent Git Protocol Sessions
 
 Repeated object operations can share one stock Git process. The typed session
@@ -137,10 +181,86 @@ poisons the session.
 `noDeref` is explicit; on the minimum supported Git, consumers must retain any
 separate symbolic-ref safety check they require.
 
+### Batched Merge Answers
+
+`openMergeTreeSession()` answers many "do these two commits merge cleanly?"
+questions in batches: each `mergeMany()` call runs one
+`git merge-tree --write-tree --stdin` process for its whole batch, and the
+answer depends on the repository, not on whoever runs it:
+
+```javascript
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-repo' });
+const merges = await plumbing.openMergeTreeSession({ attributesFrom: mergeBaseSha });
+
+try {
+  const results = await merges.mergeMany([
+    { ours: a, theirs: b },
+    { ours: a, theirs: c },
+  ]);
+  for (const result of results) {
+    // { kind: 'clean', tree } or { kind: 'conflicted', tree, paths }
+  }
+} finally {
+  await merges.close();
+}
+```
+
+Plumbing runs the session with no user configuration: no global or system
+configuration, no system attributes, `core.attributesFile` pinned to
+`/dev/null`, and a plumbing-owned git directory in place of the repository's,
+so neither the clone's `.git/config` (merge drivers, `merge.*`) nor its
+`info/attributes` reaches a merge. Objects are still read from, and result trees
+written to, the repository's object store. The committed `.gitattributes` at
+`attributesFrom` (a commit, usually the merge base) do apply, through
+`--attr-source`; a caller with several merge bases opens one session for each.
+
+A conflicted merge lists its paths, which may be none: a directory-rename split
+is `conflicted` with empty `paths`. `paths` are UTF-8 text and `pathBytes` the
+exact bytes. git cannot answer unrelated histories (unless the session is opened
+with `allowUnrelatedHistories: true`) or a missing commit; it stops, and the
+call fails with `MERGE_UNRELATED_HISTORIES` or `MERGE_TREE_FAILED`; the next
+call starts a new process. `timeout` is the deadline of each call's process,
+which then fails with `SESSION_TIMED_OUT`. `terminate()` rejects the running
+call and every queued call with `SessionTerminatedError`
+(`SESSION_TERMINATED`), and no queued call starts git. A failure plumbing
+raises itself keeps its own code whatever git wrote to stderr:
+`OUTPUT_LIMIT_EXCEEDED` for answers past `maxBytes`, `GIT_PROTOCOL_ERROR` for
+a malformed answer. A process is not kept open between calls because git
+before 2.49 holds its `--stdin` answers until its input closes. `mergeMany()`
+takes up to 4,096 pairs and retains at most `maxBytes` of answers (10 MiB by
+default).
+
+The session needs git 2.43 or later, read from `git --version`.
+`merge-tree --stdin` arrived in git 2.39 and the global `--attr-source` option
+in git 2.41, but git 2.41 and 2.42 crash when the two are combined; git 2.43.0
+carries the fix (git commit e95bafc52f). It also needs a SHA-1 repository that
+is neither a shallow clone nor a partial clone (a promisor remote or
+`extensions.partialClone`), because the plumbing-owned git directory has no
+`shallow` file and no remotes, and a session runner that declares the
+`isolation` capability. Anything else is an `UnsupportedCapabilityError` at
+open, never a silent fall back to the user's attributes.
+
+Because the repository's own git directory is not read, replace refs
+(`refs/replace/`) and `info/grafts` are ignored: a merge sees the commits as
+written. `core.sharedRepository` is not honoured either, so result trees are
+written with the default permissions of the process's umask. The plumbing-owned
+directory is removed on `close()`, and also when the process exits or is ended
+by SIGINT, SIGTERM or SIGHUP with a session still open.
+
 Sessions have no implicit timeout. Their owner must call `close()` for orderly
 completion or `terminate()`/`abort()` when abandoning work. Plumbing owns the
 process and Git protocol mechanics only; callers such as `@git-stunts/git-cas`
 own pooling, chunking, caching, retention, and eviction policy.
+
+Each command and session runs as the leader of its own process group. A
+deadline or `terminate()` stops git together with any helper it started; on
+Windows, which has no process groups, it stops git alone, and a helper can
+outlive it. Output nobody reads never holds completion. A running command
+does not outlive the process that started it: plumbing passes `SIGINT`,
+`SIGTERM` and `SIGHUP` on to it, and on exit sends it `SIGTERM`, which a
+helper can ignore. On Deno, stopping the
+group needs unscoped `--allow-run`. See
+[Custom Runners](./docs/CUSTOM_RUNNERS.md) for the exact completion rules.
 
 The Docker-only microbenchmark compares one-at-a-time operations with bounded
 batch windows or a persistent ref session against fresh SHA-256 repositories.

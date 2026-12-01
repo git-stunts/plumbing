@@ -44,6 +44,7 @@ export default class CommandSanitizer {
     'init',
     'config',
     'fast-import',
+    'merge-tree',
     'log',
     'show',
     'prune',
@@ -115,6 +116,10 @@ export default class CommandSanitizer {
     ]),
     'fast-import': new Set([
       '--quiet', '--done'
+    ]),
+    'merge-tree': new Set([
+      '--write-tree', '--stdin', '-z', '--name-only', '--no-messages',
+      '--allow-unrelated-histories'
     ])
   };
 

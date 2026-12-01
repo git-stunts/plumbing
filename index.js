@@ -2,14 +2,21 @@
  * @fileoverview GitPlumbing - The primary domain service for Git plumbing operations
  */
 
-import { RunnerOptionsSchema, DEFAULT_MAX_BUFFER_SIZE } from './src/ports/RunnerOptionsSchema.js';
+import {
+  RunnerOptionsSchema,
+  DEFAULT_COMMAND_TIMEOUT,
+  DEFAULT_MAX_BUFFER_SIZE,
+} from './src/ports/RunnerOptionsSchema.js';
 import { SessionRunnerOptionsSchema } from './src/ports/SessionRunnerOptionsSchema.js';
+import { SESSION_ISOLATION } from './src/ports/CommandSessionRunnerPort.js';
 
 // Value Objects
 import GitSha from './src/domain/value-objects/GitSha.js';
 import GitRef from './src/domain/value-objects/GitRef.js';
 import GitSignature from './src/domain/value-objects/GitSignature.js';
 import CommandRetryPolicy from './src/domain/value-objects/CommandRetryPolicy.js';
+import GitChangedFile from './src/domain/value-objects/GitChangedFile.js';
+import GitMergeResult from './src/domain/value-objects/GitMergeResult.js';
 
 // Entities
 import GitBlob from './src/domain/entities/GitBlob.js';
@@ -21,6 +28,7 @@ import GitObjectMissingError from './src/domain/errors/GitObjectMissingError.js'
 import GitProtocolError from './src/domain/errors/GitProtocolError.js';
 import InvalidArgumentError from './src/domain/errors/InvalidArgumentError.js';
 import UnsupportedCapabilityError from './src/domain/errors/UnsupportedCapabilityError.js';
+import SessionTerminatedError from './src/domain/errors/SessionTerminatedError.js';
 import CommandSanitizer from './src/domain/services/CommandSanitizer.js';
 import ShellRunnerFactory from './src/infrastructure/factories/ShellRunnerFactory.js';
 import GitRepositoryService from './src/domain/services/GitRepositoryService.js';
@@ -28,6 +36,7 @@ import ExecutionOrchestrator from './src/domain/services/ExecutionOrchestrator.j
 import GitBinaryChecker from './src/domain/services/GitBinaryChecker.js';
 import GitCommandBuilder from './src/domain/services/GitCommandBuilder.js';
 import GitPersistenceService from './src/domain/services/GitPersistenceService.js';
+import GitDiffTreeDecoder from './src/domain/services/GitDiffTreeDecoder.js';
 
 // Infrastructure
 import GitStream from './src/infrastructure/GitStream.js';
@@ -36,6 +45,41 @@ import GitCatFileSession from './src/infrastructure/protocols/GitCatFileSession.
 import GitFastImportSession from './src/infrastructure/protocols/GitFastImportSession.js';
 import GitMktreeSession from './src/infrastructure/protocols/GitMktreeSession.js';
 import GitUpdateRefSession from './src/infrastructure/protocols/GitUpdateRefSession.js';
+import GitMergeTreeSession, { commitId } from './src/infrastructure/protocols/GitMergeTreeSession.js';
+import IsolatedGitDirectory from './src/infrastructure/IsolatedGitDirectory.js';
+
+/**
+ * git 2.41 and 2.42 accept `--attr-source` with `merge-tree` but segfault on it;
+ * git 2.43.0 carries the fix (git commit e95bafc52f).
+ */
+const MERGE_TREE_MIN_GIT = Object.freeze([2, 43]);
+
+const CHANGED_FILES = 'GitPlumbing.changedFiles';
+
+/** The global `--attr-source` option arrived in git 2.41. */
+const CHANGED_FILES_MIN_GIT = Object.freeze([2, 41]);
+
+/**
+ * Accepts a GitSha or a string that is one.
+ * @param {string} name
+ * @param {unknown} value
+ * @returns {GitSha}
+ */
+function commitArgument(name, value) {
+  if (value instanceof GitSha) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    try {
+      return GitSha.from(value);
+    } catch {
+      // Reported below with the argument's name.
+    }
+  }
+  throw new InvalidArgumentError(`${name} must be a commit id (GitSha)`, CHANGED_FILES, {
+    [name]: value,
+  });
+}
 
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -65,6 +109,7 @@ export {
   GitSha,
   GitRef,
   GitSignature,
+  GitChangedFile,
   GitBlob,
   GitTree,
   GitPersistenceService,
@@ -75,11 +120,15 @@ export {
   GitProtocolError,
   InvalidArgumentError,
   UnsupportedCapabilityError,
+  SessionTerminatedError,
   CommandSession,
   GitCatFileSession,
   GitFastImportSession,
   GitMktreeSession,
   GitUpdateRefSession,
+  GitMergeTreeSession,
+  GitMergeResult,
+  SESSION_ISOLATION,
   CommandRetryPolicy,
   GitRepositoryService,
 };
@@ -269,6 +318,15 @@ export default class GitPlumbing {
    * @returns {Promise<CommandSession>}
    */
   async openSession({ args, env, maxStderrBytes, timeout }) {
+    return await this._openSession({ args, env, maxStderrBytes, timeout });
+  }
+
+  /**
+   * Opens a session, optionally isolated. Only plumbing's own typed sessions
+   * pass `isolation`; `openSession()` cannot.
+   * @private
+   */
+  async _openSession({ args, env, maxStderrBytes, timeout, isolation }) {
     this.sanitizer.sanitize(args);
     if (typeof this.sessionRunner !== 'function') {
       throw new UnsupportedCapabilityError('duplex command sessions', 'GitPlumbing.openSession');
@@ -281,6 +339,7 @@ export default class GitPlumbing {
         env,
         maxStderrBytes,
         timeout,
+        isolation,
       });
       return new CommandSession(await this.sessionRunner(options));
     } catch (error) {
@@ -368,6 +427,123 @@ export default class GitPlumbing {
   }
 
   /**
+   * Opens a typed, batched `git merge-tree --write-tree --stdin` session.
+   * @param {Object} options
+   * @param {GitSha|string} options.attributesFrom - Commit whose committed .gitattributes apply.
+   * @param {boolean} [options.allowUnrelatedHistories=false]
+   * @param {number} [options.maxStderrBytes]
+   * @param {number} [options.timeout] - Deadline of each mergeMany() call's git process.
+   * @returns {Promise<GitMergeTreeSession>}
+   */
+  async openMergeTreeSession({
+    attributesFrom,
+    allowUnrelatedHistories = false,
+    maxStderrBytes,
+    timeout,
+  } = {}) {
+    const operation = 'GitPlumbing.openMergeTreeSession';
+    const source = commitId(attributesFrom, 'attributesFrom', operation);
+    if (typeof allowUnrelatedHistories !== 'boolean') {
+      throw new InvalidArgumentError('allowUnrelatedHistories must be a boolean', operation, {
+        allowUnrelatedHistories,
+      });
+    }
+    this._requireIsolatedSessions(operation);
+
+    await this._requireGitVersion(MERGE_TREE_MIN_GIT, 'merge-tree sessions', operation);
+    const [objectDirectory, objectFormat, shallow] = (
+      await this.execute({
+        args: [
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-path',
+          'objects',
+          '--show-object-format',
+          '--is-shallow-repository',
+        ],
+      })
+    ).split('\n');
+    if (objectFormat !== 'sha1') {
+      throw new UnsupportedCapabilityError(`merge-tree sessions in ${objectFormat} repositories`, operation, {
+        objectFormat,
+      });
+    }
+    // The private git directory has no `shallow` file and no remotes: git
+    // would read a shallow or partial clone's objects as if they were complete.
+    if (shallow === 'true') {
+      throw new UnsupportedCapabilityError('merge-tree sessions in shallow clones', operation, {
+        shallow: true,
+      });
+    }
+    if (await this._isPartialClone()) {
+      throw new UnsupportedCapabilityError('merge-tree sessions in partial clones', operation, {
+        partialClone: true,
+      });
+    }
+
+    const args = [
+      `--attr-source=${source}`,
+      'merge-tree',
+      '--write-tree',
+      '--stdin',
+      '-z',
+      '--name-only',
+      '--no-messages',
+      ...(allowUnrelatedHistories ? ['--allow-unrelated-histories'] : []),
+    ];
+    this.sanitizer.sanitize(args);
+    const directory = await IsolatedGitDirectory.create();
+    return new GitMergeTreeSession({
+      open: async () =>
+        await this._openSession({
+          args,
+          maxStderrBytes,
+          timeout,
+          isolation: { gitDir: directory.path, objectDirectory },
+        }),
+      release: async () => await directory.dispose(),
+    });
+  }
+
+  /**
+   * Refuses a git older than `minimum`, read from `git --version`.
+   * @param {[number, number]} minimum - Major and minor version.
+   * @param {string} capability
+   * @param {string} operation
+   * @private
+   */
+  async _requireGitVersion([major, minor], capability, operation) {
+    const reported = await this.execute({ args: ['--version'] });
+    const match = /^git version (\d+)\.(\d+)/u.exec(reported);
+    const version = match ? [Number(match[1]), Number(match[2])] : null;
+    if (version === null || version[0] < major || (version[0] === major && version[1] < minor)) {
+      throw new UnsupportedCapabilityError(`${capability} (git ${major}.${minor} or later)`, operation, {
+        gitVersion: reported,
+      });
+    }
+  }
+
+  /**
+   * Whether the repository is a partial clone: `extensions.partialClone` is set
+   * or a remote is a promisor, as git's own `repo_has_promisor_remote()` reads it.
+   * @returns {Promise<boolean>}
+   * @private
+   */
+  async _isPartialClone() {
+    const extension = await this.executeWithStatus({ args: ['config', '--get', 'extensions.partialClone'] });
+    if (extension.status === 0 && extension.stdout !== '') {
+      return true;
+    }
+    const promisors = await this.executeWithStatus({
+      args: ['config', '--type=bool', '--get-regexp', '^remote\\..*\\.promisor$'],
+    });
+    return (
+      promisors.status === 0 &&
+      promisors.stdout.split('\n').some((line) => line.trim().endsWith(' true'))
+    );
+  }
+
+  /**
    * Streams the loose unreachable objects Git would prune before a cutoff.
    * The command is unconditionally dry-run and never mutates repository state.
    *
@@ -380,6 +556,186 @@ export default class GitPlumbing {
     return await this.executeStream({
       args: ['prune', '--dry-run', '--verbose', '--no-progress', `--expire=${expiry}`],
     });
+  }
+
+  /**
+   * Lists the files changed between two commits: each file's status, modes,
+   * object ids and line counts, from one isolated
+   * `git --attr-source=<attributesFrom> diff-tree -r -z --raw --numstat`.
+   *
+   * The answer depends only on the two commits and the committed attributes
+   * of `attributesFrom`: git runs with no global or system configuration, no
+   * system attributes, a plumbing-owned git directory in place of the
+   * repository's (so its configuration, `info/attributes` and working tree are
+   * not read), `core.attributesFile` and `core.bigFileThreshold` pinned, and
+   * `-l0`, so no rename limit applies.
+   *
+   * @param {Object} options
+   * @param {GitSha|string} options.base
+   * @param {GitSha|string} options.head
+   * @param {boolean} [options.renames=true] - `-M -l0`, or `--no-renames`.
+   * @param {GitSha|string} [options.attributesFrom=head] - Commit whose committed .gitattributes apply.
+   * @param {number} [options.maxBytes=DEFAULT_MAX_BUFFER_SIZE] - Bytes of git output retained.
+   * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of git's process.
+   * @returns {Promise<GitChangedFile[]>}
+   */
+  async changedFiles({
+    base,
+    head,
+    renames = true,
+    attributesFrom,
+    maxBytes = DEFAULT_MAX_BUFFER_SIZE,
+    timeout = DEFAULT_COMMAND_TIMEOUT,
+  } = {}) {
+    const from = commitArgument('base', base);
+    const to = commitArgument('head', head);
+    const attributes = attributesFrom === undefined ? to : commitArgument('attributesFrom', attributesFrom);
+    if (typeof renames !== 'boolean') {
+      throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
+    }
+    for (const [name, value] of Object.entries({ maxBytes, timeout })) {
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new InvalidArgumentError(`${name} must be a positive integer`, CHANGED_FILES, { [name]: value });
+      }
+    }
+    this._requireIsolatedSessions(CHANGED_FILES);
+    await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);
+    const [objectDirectory, objectFormat] = (
+      await this.execute({
+        args: ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--show-object-format'],
+      })
+    ).split('\n');
+    if (objectFormat !== 'sha1') {
+      throw new UnsupportedCapabilityError(`changedFiles in ${objectFormat} repositories`, CHANGED_FILES, {
+        objectFormat,
+      });
+    }
+    // git ignores an --attr-source that names no object, and would mark
+    // binaries by no attributes at all.
+    await this._requireObject(attributes, CHANGED_FILES);
+
+    const args = [
+      `--attr-source=${attributes}`,
+      'diff-tree',
+      '-r',
+      '-z',
+      '--raw',
+      '--numstat',
+      '--no-abbrev',
+      ...(renames ? ['-M', '-l0'] : ['--no-renames']),
+      from.toString(),
+      to.toString(),
+    ];
+    const directory = await IsolatedGitDirectory.create();
+    let output;
+    let result;
+    try {
+      const session = await this._openSession({
+        args,
+        timeout,
+        isolation: { gitDir: directory.path, objectDirectory },
+      });
+      await session.closeInput().catch(() => {});
+      try {
+        output = await session.stdout.collect({ maxBytes });
+      } catch (error) {
+        session.terminate();
+        await session.finished.catch(() => {});
+        if (!/^Buffer limit exceeded/u.test(error?.message ?? '')) {
+          throw error;
+        }
+        throw new GitPlumbingError('git diff-tree output exceeds maxBytes', CHANGED_FILES, {
+          code: 'OUTPUT_LIMIT_EXCEEDED',
+          args,
+          maxBytes,
+          originalError: error,
+        });
+      }
+      result = await session.finished;
+    } finally {
+      await directory.dispose();
+    }
+    await this._diffTreeOutcome(result, args, [from, to]);
+    return GitDiffTreeDecoder.decode(output);
+  }
+
+  /**
+   * Refuses a session runner that cannot isolate a session from user
+   * configuration: one that ignored the isolation would answer from the
+   * user's configuration and attributes and say nothing.
+   * @param {string} operation
+   * @private
+   */
+  _requireIsolatedSessions(operation) {
+    if (typeof this.sessionRunner !== 'function') {
+      throw new UnsupportedCapabilityError('duplex command sessions', operation);
+    }
+    const capabilities = this.sessionRunner.capabilities;
+    if (!Array.isArray(capabilities) || !capabilities.includes(SESSION_ISOLATION)) {
+      throw new UnsupportedCapabilityError('isolated sessions', operation);
+    }
+  }
+
+  /**
+   * Refuses an object the repository does not hold.
+   * @param {GitSha} oid
+   * @param {string} operation
+   * @private
+   */
+  async _requireObject(oid, operation) {
+    const { status } = await this.executeWithStatus({ args: ['cat-file', '-e', oid.toString()] });
+    if (status !== 0) {
+      throw new GitObjectMissingError(oid.toString(), operation);
+    }
+  }
+
+  /**
+   * Turns a diff-tree completion into its failure, if it is one. git's stderr
+   * is never dropped: a successful run that wrote any is a failure too.
+   * @param {Object} result
+   * @param {string[]} args
+   * @param {GitSha[]} commits
+   * @private
+   */
+  async _diffTreeOutcome(result, args, commits) {
+    const stderr = result.stderr ?? '';
+    if (result.timedOut) {
+      throw new GitPlumbingError('git diff-tree timed out', CHANGED_FILES, {
+        code: 'COMMAND_TIMED_OUT',
+        args,
+        stderr,
+        timedOut: true,
+      });
+    }
+    if (result.code !== 0) {
+      const named = /(?:bad object|unable to read(?: tree \()?) ?([0-9a-f]{40})/u.exec(stderr)?.[1];
+      for (const oid of named ? [named] : commits.map(String)) {
+        const { status } = await this.executeWithStatus({ args: ['cat-file', '-e', oid] });
+        if (status !== 0) {
+          throw new GitObjectMissingError(oid, CHANGED_FILES, { args, stderr, exitCode: result.code });
+        }
+      }
+      throw new GitPlumbingError(`git diff-tree failed: ${stderr.trim()}`, CHANGED_FILES, {
+        code: 'GIT_DIFF_TREE_FAILED',
+        args,
+        stderr,
+        exitCode: result.code,
+      });
+    }
+    if (/rename detection was skipped|diff\.renameLimit/u.test(stderr)) {
+      throw new GitPlumbingError('git skipped rename detection', CHANGED_FILES, {
+        code: 'RENAME_DETECTION_SKIPPED',
+        args,
+        stderr,
+      });
+    }
+    if (stderr !== '') {
+      throw new GitPlumbingError(`git diff-tree warned: ${stderr.trim()}`, CHANGED_FILES, {
+        code: 'GIT_STDERR_WARNING',
+        args,
+        stderr,
+      });
+    }
   }
 
   /**
