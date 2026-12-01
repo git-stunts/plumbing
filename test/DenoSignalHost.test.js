@@ -117,7 +117,9 @@ describe('Deno signal ownership', () => {
     deno.addSignalListener('SIGINT', onSigint);
     deno.removeSignalListener('SIGINT', onSigint);
     registry.add(resource());
-    // Deno delivers a signal in a turn of its own, never in the turn of a removal.
+    // Deno delivers a signal after the microtasks of the removal's turn have
+    // run, except in a narrow window where several async operations complete
+    // in one batch; this test models the usual case.
     await Promise.resolve();
 
     deno.deliver('SIGINT');
@@ -193,7 +195,7 @@ describe('Deno signal tracking, hardened', () => {
     expect(newer.handles('SIGINT')).toBe(true);
 
     deno.removeSignalListener('SIGINT', onSigint);
-    // A removal counts for the rest of its turn; a later signal comes in a turn of its own.
+    // A removal counts until the next microtask checkpoint; a later signal usually comes after it.
     await Promise.resolve();
     expect(older.handles('SIGINT')).toBe(false);
     expect(newer.handles('SIGINT')).toBe(false);

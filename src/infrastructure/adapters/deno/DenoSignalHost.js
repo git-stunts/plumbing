@@ -118,6 +118,13 @@ export function trackSignalListeners(deno, { version = SIGNAL_REGISTRY_VERSION }
   function removeSignalListener(signal, listener) {
     const result = remove.call(deno, signal, listener);
     if (tracked(listener) && listeners.get(signal)?.delete(listener) && !removedThisTurn.has(signal)) {
+      // The record lasts until the next microtask checkpoint, not until the
+      // end of a signal's delivery. Deno can complete several async operations
+      // in one batch before it runs microtasks, so a signal that lands in the
+      // same batch as the removal of the application's last listener still
+      // sees that listener counted: plumbing forwards the signal to its groups
+      // but does not raise it again, and that one signal does not end the
+      // process. This narrow window errs towards not ending the process.
       removedThisTurn.add(signal);
       queueMicrotask(() => removedThisTurn.delete(signal));
     }
