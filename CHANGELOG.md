@@ -72,7 +72,9 @@ command or session completes and what a timeout reports.
   id as an abbreviation. Those three read the repository's format once per
   `GitPlumbing` whose `cwd` is an absolute path and remember it; on a relative
   `cwd` (`.`, the default), which follows the process from one repository to
-  another, they read it on every call. `changedFiles()` and
+  another, they read it on every call, and run the read and the write in the
+  directory that was current when the call started, so a `process.chdir()`
+  meanwhile cannot send the write to another repository. `changedFiles()` and
   `openMergeTreeSession()` read the format on every call, in the `rev-parse`
   that finds the objects directory, so it costs them no extra git, and on an
   absolute `cwd` they remember it for the other three. `writeTree()` and

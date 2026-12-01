@@ -166,7 +166,9 @@ an absolute path (as `GitPlumbing.createDefault({ cwd })` makes it) and
 remember it, so a call after the first runs no extra git. A `GitPlumbing` on a
 relative `cwd` (`.`, the default) runs git wherever the process is, which may
 be another repository by the next call, so those calls read the format each
-time. `changedFiles()` and `openMergeTreeSession()` read the format on every
+time; each call runs its format read and its write in the directory that was
+current when it started, so a `process.chdir()` while it runs cannot move the
+write to another repository. `changedFiles()` and `openMergeTreeSession()` read the format on every
 call, in the same `rev-parse` that finds the objects directory they need, so
 they run no extra git for it; on an absolute `cwd` they remember what they
 read for `updateRef()`, `writeTree()` and `writeCommit()`. git before 2.29 does
