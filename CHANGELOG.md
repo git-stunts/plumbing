@@ -144,6 +144,21 @@ command or session completes and what a timeout reports.
   so they pass in a checkout whose path contains a space or other
   percent-encoded character.
 
+### Security
+
+- Developer-tool dependencies are updated so a complete `npm audit` (all
+  dependency groups, default threshold, no ignore list) reports no findings:
+  Vitest 3 to 4 (`^4.1.12`, which runs on Vite 8 and no longer uses
+  tinypool), ESLint and `@eslint/js` 9 to 10, and `globals` (`^17.14.0`),
+  which `eslint.config.js` imports and ESLint 9 used to supply, is now a
+  declared development dependency. `package-lock.json` and `bun.lock` resolve
+  the same versions. This clears every finding a complete `npm audit`
+  reported: 16 affected packages (3 critical, 10 high, 3 moderate), all
+  development dependencies, including `cross-spawn` 7.0.6 from ESLint 9, now
+  7.1.2. Developing Plumbing now needs
+  Node `^20.19.0 || ^22.13.0 || >=24`; runtime `dependencies` and the
+  published `engines` floor are unchanged (git-stunts/plumbing#23).
+
 ## [3.3.3] - 2026-11-01
 
 ### Changed
