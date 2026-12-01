@@ -110,13 +110,15 @@ describe('Deno signal ownership', () => {
     expect(deno.raised).toEqual([]);
   });
 
-  it('exits with the signal status when the application removed its listener and the self-signal is refused', () => {
+  it('exits with the signal status when the application removed its listener and the self-signal is refused', async () => {
     const deno = standInDeno();
     const registry = registryOver(deno);
     const onSigint = () => {};
     deno.addSignalListener('SIGINT', onSigint);
     deno.removeSignalListener('SIGINT', onSigint);
     registry.add(resource());
+    // Deno delivers a signal in a turn of its own, never in the turn of a removal.
+    await Promise.resolve();
 
     deno.deliver('SIGINT');
 
@@ -178,7 +180,7 @@ describe('Deno signal tracking, hardened', () => {
     expect(deno.removeSignalListener).toBe(remove);
   });
 
-  it('keeps trackers of different versions apart, each seeing the application through the other', () => {
+  it('keeps trackers of different versions apart, each seeing the application through the other', async () => {
     const deno = standInDeno();
     const older = trackSignalListeners(deno, { version: 1 });
     const newer = trackSignalListeners(deno, { version: 2 });
@@ -191,6 +193,8 @@ describe('Deno signal tracking, hardened', () => {
     expect(newer.handles('SIGINT')).toBe(true);
 
     deno.removeSignalListener('SIGINT', onSigint);
+    // A removal counts for the rest of its turn; a later signal comes in a turn of its own.
+    await Promise.resolve();
     expect(older.handles('SIGINT')).toBe(false);
     expect(newer.handles('SIGINT')).toBe(false);
   });
