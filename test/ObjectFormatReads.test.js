@@ -136,7 +136,7 @@ describe('reading the object format', () => {
 
     const error = await failure.then(() => null, (thrown) => thrown);
     expect(error).toBeInstanceOf(UnsupportedCapabilityError);
-    expect(error.message).toMatch(/repository's object format is sha512/u);
+    expect(error.message).toMatch(/repository's object format is "sha512"/u);
     expect(error.message).not.toMatch(/Runner/u);
     expect(ran(calls, 'update-ref')).toBe(0);
   });

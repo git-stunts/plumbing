@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **BREAKING**: An empty or whitespace-only answer to `git rev-parse --show-object-format` is no longer read as a SHA-1 repository. No git prints nothing: git 2.29 and later print `sha1` or `sha256`, and older git prints the option back, which is still read as `sha1`. An empty answer comes from a custom runner or `plumbing` object that returns `''` for calls it does not handle, and reading it as `sha1` and remembering it let a 40-digit id through to git in a SHA-256 repository, where git expands it as an abbreviation. `updateRef()`, and `writeTree()` and `writeCommit()` given object ids, now refuse it with an `UnsupportedCapabilityError`, run no write, and read the format again on the next call. A custom runner that relied on `''` meaning SHA-1 must answer the repository's format, `sha1` or `sha256`, or let git answer (git-stunts/plumbing#47).
 
+### Fixed
+
+- The `UnsupportedCapabilityError` that refuses an object format plumbing does not know now names git's answer, quoted, as in `The repository's object format is "sha3"; updateRef supports sha1 and sha256 repositories`, and says `The repository's object format answer was empty` for an empty answer, where it used to read `object format is ;`. The error's `details.objectFormat` still holds the answer as given (git-stunts/plumbing#88).
+
 ## [4.0.0-rc.1] - 2026-12-01
 
 The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.
