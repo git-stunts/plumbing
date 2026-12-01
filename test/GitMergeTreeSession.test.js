@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import GitPlumbing, { GitMergeResult, GitSha, ShellRunnerFactory } from '../index.js';
 import ShellRunner from '../ShellRunner.js';
 import InvalidArgumentError from '../src/domain/errors/InvalidArgumentError.js';
@@ -733,7 +734,7 @@ describe('merge-tree session private directory', () => {
 
   it('removes the private git directory when the process exits with the session open', async () => {
     const { base } = await linePairs(git);
-    const script = new URL('./support/merge-tree-parent.js', import.meta.url).pathname;
+    const script = fileURLToPath(new URL('./support/merge-tree-parent.js', import.meta.url));
     const [command, args] = runtimeCommand(script, [repoPath, `${base}`]);
 
     const report = await new Promise((resolve, reject) => {

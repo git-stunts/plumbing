@@ -113,6 +113,9 @@ command or session completes and what a timeout reports.
   before, and helpers git started are not stopped.
 - The Node test image is `node:20-trixie-slim` (git 2.47.3), like the Bun and
   Deno images; `node:20-slim` installed git 2.39.5.
+- The tests that start a support script build its path with `fileURLToPath`,
+  so they pass in a checkout whose path contains a space or other
+  percent-encoded character.
 
 ## [3.3.3] - 2026-11-01
 
