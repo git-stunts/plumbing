@@ -40,6 +40,7 @@ import './domain/entities/GitTreeEntry.test.js';
 import './domain/entities/ObjectFormatConsistency.test.js';
 import './domain/errors/Errors.test.js';
 import './domain/errors/PlumbingErrorIdentity.test.js';
+import './support/LoadErrorsCopy.test.js';
 import './domain/services/ByteMeasurer.test.js';
 import './domain/services/CommandSanitizer.test.js';
 import './domain/services/EnvironmentPolicy.test.js';
