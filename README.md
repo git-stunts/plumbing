@@ -342,6 +342,41 @@ object-identity witnesses:
 docker compose run --build --rm node-test npm run benchmark:protocol-sessions
 ```
 
+## 🚨 Recognising Errors
+
+Every error plumbing raises carries a stable string `code` that names its class, listed in one frozen map, `PlumbingErrorCode`. Match errors with `isPlumbingError(err, code?)` rather than `instanceof`:
+
+```javascript
+import { isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing'; // or '@git-stunts/plumbing/errors'
+
+try {
+  await reader.read(oid);
+} catch (err) {
+  if (isPlumbingError(err, PlumbingErrorCode.GIT_OBJECT_MISSING)) {
+    return null;
+  }
+  throw err;
+}
+```
+
+`instanceof` fails when the error came from a different installed copy of plumbing, which happens whenever an application and one of its libraries resolve plumbing to different versions: each copy has its own classes. `isPlumbingError` checks a brand instead. Every plumbing error carries it under `Symbol.for('@git-stunts/plumbing/error')`, a key every copy of plumbing in the process shares. `isPlumbingError(err)` is `true` for any plumbing error from any copy; with a code, it is `true` only when `err.code` is that code too. It never throws, whatever it is given. The brand is symbol-keyed and does not survive JSON or `structuredClone`, so an error that crossed either is a plain value and `isPlumbingError` returns `false`.
+
+| Code | Class |
+| --- | --- |
+| `GIT_PLUMBING_ERROR` | `GitPlumbingError` |
+| `GIT_OBJECT_MISSING` | `GitObjectMissingError` |
+| `GIT_REPOSITORY_LOCKED` | `GitRepositoryLockedError` |
+| `GIT_PROTOCOL_ERROR` | `GitProtocolError` |
+| `INVALID_ARGUMENT` | `InvalidArgumentError` |
+| `INVALID_GIT_OBJECT_TYPE` | `InvalidGitObjectTypeError` |
+| `PROHIBITED_FLAG` | `ProhibitedFlagError` |
+| `VALIDATION_ERROR` | `ValidationError` |
+| `UNSUPPORTED_CAPABILITY` | `UnsupportedCapabilityError` |
+| `UNREAD_OUTPUT_LIMIT_EXCEEDED` | `UnreadOutputLimitError` |
+| `SESSION_TERMINATED` | `SessionTerminatedError` |
+
+Codes are part of the public contract: a code is never renamed or reused. A subclass you define by extending `GitPlumbingError` is branded and keeps `GIT_PLUMBING_ERROR` unless it sets its own `code`. `details.code` is unchanged: the six classes that already set it there keep the same value as `err.code`, and on a plain `GitPlumbingError` it can still hold git's exit code or a more specific reason such as `GIT_DIFF_TREE_FAILED`.
+
 ## 📖 Deep Dives
 
 - [**Standard Guide**](./GUIDE.md) - From zero to atomic commits.

@@ -90,19 +90,23 @@ const commitSha = await git.createCommitFromFiles({
 
 ## 5. Error Handling
 
-`plumbing` uses structured error types to help you diagnose issues precisely.
+`plumbing` uses structured error types to help you diagnose issues precisely. Every error carries a stable `code`; recognise errors with `isPlumbingError(err, code?)`, which also works when the error came from a different installed copy of plumbing, where `instanceof` fails.
 
 ```javascript
-import { GitPlumbingError, InvalidArgumentError } from '@git-stunts/plumbing';
+import { isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing';
 
 try {
-  await git.execute({ args: ['invalid-command'] });
+  await git.execute({ args: ['rev-parse', 'HEAD'] });
 } catch (err) {
-  if (err instanceof GitPlumbingError) {
-    console.error(`Operation failed: ${err.operation}`);
-    console.error(`Status: ${err.details.code}`);
+  if (isPlumbingError(err, PlumbingErrorCode.GIT_REPOSITORY_LOCKED)) {
+    console.error('Another git process holds the lock; try again later.');
+  } else if (isPlumbingError(err)) {
+    console.error(`Operation failed: ${err.operation} (${err.code})`);
+    console.error(`Details: ${JSON.stringify(err.details)}`);
   }
 }
 ```
+
+See [Recognising Errors](./README.md#-recognising-errors) for every code.
 
 For more complex scenarios involving custom runtimes or massive data streams, see the [Advanced Guide](./ADVANCED_GUIDE.md).

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Stable error codes, recognised across package copies**: every plumbing error now carries a stable string `code` naming its class (`GIT_PLUMBING_ERROR`, `GIT_OBJECT_MISSING`, `GIT_REPOSITORY_LOCKED`, `GIT_PROTOCOL_ERROR`, `INVALID_ARGUMENT`, `INVALID_GIT_OBJECT_TYPE`, `PROHIBITED_FLAG`, `VALIDATION_ERROR`, `UNSUPPORTED_CAPABILITY`, `UNREAD_OUTPUT_LIMIT_EXCEEDED`, `SESSION_TERMINATED`), listed in the frozen `PlumbingErrorCode` map, and a brand under `Symbol.for('@git-stunts/plumbing/error')`. The new `isPlumbingError(err, code?)` checks the brand and the code, never the prototype chain, so it recognises an error from a different installed copy of plumbing, where `instanceof` fails; it never throws. Both are exported from `@git-stunts/plumbing` and `@git-stunts/plumbing/errors`. Codes are part of the public contract and are never renamed or reused. `details.code` keeps its current value, and `instanceof` still works within one copy (git-stunts/plumbing#70).
+
+### Changed
+
+- **BREAKING** **plumbing passes on errors from another copy of plumbing**: `execute()`, `executeStream()` and `openSession()` pass a plumbing error raised by a runner built against another copy through unchanged instead of wrapping it in a new `GitPlumbingError`; the classifier retries another copy's `GitRepositoryLockedError`; and an mktree session recognises another copy's closed-input error as a closed pipe. plumbing no longer recognises its own errors with `instanceof`. Such an error used to reach the caller wrapped, so `instanceof GitPlumbingError` held for it; it now reaches the caller as the other copy raised it, and `instanceof` against this copy fails. Match it with `isPlumbingError(err, code)` instead (git-stunts/plumbing#70).
+
 ## [4.0.0-rc.1] - 2026-12-01
 
 The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.
