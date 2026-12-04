@@ -75,3 +75,43 @@ describe('GitErrorClassifier', () => {
     expect(error).not.toBeInstanceOf(GitRepositoryLockedError);
   });
 });
+
+describe('GitErrorClassifier across package copies', () => {
+  // Oracle: git-stunts/plumbing#70. A custom rule built against another copy
+  // of plumbing creates that copy's lock error; it is still retried.
+  it('retries a lock error from another copy of plumbing', async () => {
+    const { loadErrorsCopy } = await import('../../support/load-errors-copy.js');
+    const copy = await loadErrorsCopy();
+    const classifier = new GitErrorClassifier({
+      customRules: [{
+        test: () => true,
+        create: ({ operation }) => new copy.GitRepositoryLockedError('locked', operation),
+      }],
+    });
+    const error = classifier.classify({
+      code: 128, stderr: 'index.lock', args: [], traceId: 't', latency: 0, operation: 'op',
+    });
+    expect(error).not.toBeInstanceOf(GitRepositoryLockedError);
+    expect(classifier.isRetryable(error)).toBe(true);
+  });
+
+  it('does not retry an error that merely copies the lock code', () => {
+    const classifier = new GitErrorClassifier();
+    expect(classifier.isRetryable({ code: 'GIT_REPOSITORY_LOCKED' })).toBe(false);
+    expect(classifier.isRetryable(null)).toBe(false);
+  });
+});
+
+describe('GitErrorClassifier lock retry by class or code', () => {
+  // Oracle: Baker Street F-9 on git-stunts/plumbing#87. A subclass of this
+  // copy's lock error that sets its own code was retried before codes existed.
+  it('still retries a lock error subclass that sets its own code', () => {
+    class AppLockedError extends GitRepositoryLockedError {
+      constructor(message, operation) {
+        super(message, operation);
+        this.code = 'APP_LOCKED';
+      }
+    }
+    expect(new GitErrorClassifier().isRetryable(new AppLockedError('locked', 'op'))).toBe(true);
+  });
+});

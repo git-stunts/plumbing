@@ -94,7 +94,7 @@ for await (const chunk of stream) {
 If a command fails because the repository is locked, use a custom retry policy.
 
 ```javascript
-import { CommandRetryPolicy } from '@git-stunts/plumbing';
+import { CommandRetryPolicy, isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing';
 
 const policy = new CommandRetryPolicy({
   maxAttempts: 5,
@@ -108,7 +108,7 @@ try {
     retryPolicy: policy
   });
 } catch (err) {
-  if (err.name === 'GitRepositoryLockedError') {
+  if (isPlumbingError(err, PlumbingErrorCode.GIT_REPOSITORY_LOCKED)) {
     console.error('Repository is locked. Remediation: ' + err.details.remediation);
   }
 }

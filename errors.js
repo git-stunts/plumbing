@@ -9,3 +9,5 @@ export { default as ValidationError } from './src/domain/errors/ValidationError.
 export { default as UnsupportedCapabilityError } from './src/domain/errors/UnsupportedCapabilityError.js';
 export { default as UnreadOutputLimitError } from './src/domain/errors/UnreadOutputLimitError.js';
 export { default as SessionTerminatedError } from './src/domain/errors/SessionTerminatedError.js';
+export { default as PlumbingErrorCode } from './src/domain/errors/PlumbingErrorCode.js';
+export { default as isPlumbingError } from './src/domain/errors/isPlumbingError.js';

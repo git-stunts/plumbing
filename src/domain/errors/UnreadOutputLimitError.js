@@ -1,4 +1,6 @@
 import GitPlumbingError from './GitPlumbingError.js';
+import PlumbingErrorCode from './PlumbingErrorCode.js';
+import PlumbingErrorClassCode from './PlumbingErrorClassCode.js';
 
 /**
  * Raised on a command's output stream when more output arrived while nobody
@@ -6,6 +8,8 @@ import GitPlumbingError from './GitPlumbingError.js';
  * output is discarded so the command can still finish.
  */
 export default class UnreadOutputLimitError extends GitPlumbingError {
+  static [PlumbingErrorClassCode] = PlumbingErrorCode.UNREAD_OUTPUT_LIMIT_EXCEEDED;
+
   /**
    * @param {number} maxUnreadBytes
    * @param {string} operation
@@ -15,7 +19,7 @@ export default class UnreadOutputLimitError extends GitPlumbingError {
     super(
       `Command output exceeded ${maxUnreadBytes} unread bytes before anyone read it`,
       operation,
-      { ...details, code: 'UNREAD_OUTPUT_LIMIT_EXCEEDED', maxUnreadBytes }
+      { ...details, code: PlumbingErrorCode.UNREAD_OUTPUT_LIMIT_EXCEEDED, maxUnreadBytes }
     );
     this.name = 'UnreadOutputLimitError';
   }
