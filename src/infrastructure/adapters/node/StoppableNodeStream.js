@@ -130,13 +130,15 @@ export default class StoppableNodeStream {
    * - `removeAllListeners()` keeps plumbing's own listeners: the `error`
    *   listener that stops a failed view from becoming an uncaught error, the
    *   `close` listener that releases the pipe, and a pending `drain`.
-   * - A `data` listener added to a view paused for nobody resumes it, as it
-   *   would a view nobody had read yet.
+   * - A `data` listener added to a view paused for nobody resumes it. `on`,
+   *   `addListener` and `prependListener` are wrapped; `once`, `pipe` and
+   *   `prependOnceListener` add through them. A view nobody has read yet is
+   *   left to Node: `on` starts it flowing, `prependListener` does not.
    * @private
    */
   _watchReaders() {
     const view = this.stream;
-    const { on, removeListener, removeAllListeners } = view;
+    const { on, prependListener, removeListener, removeAllListeners } = view;
     const watched = (event) => event === undefined || event === 'data' || event === 'readable';
     view.removeListener = (event, listener) => {
       removeListener.call(view, event, listener);
@@ -156,13 +158,28 @@ export default class StoppableNodeStream {
     };
     view.on = (event, listener) => {
       on.call(view, event, listener);
-      if (event === 'data' && this._pausedForNobody) {
-        this._pausedForNobody = false;
-        view.resume();
-      }
+      this._readerJoined(event);
       return view;
     };
     view.addListener = view.on;
+    view.prependListener = (event, listener) => {
+      prependListener.call(view, event, listener);
+      this._readerJoined(event);
+      return view;
+    };
+  }
+
+  /**
+   * Runs after a listener was added to the view. A `data` listener resumes a
+   * view paused because its last reader left; Node itself would leave it
+   * paused. Any other event, or a view not paused for nobody, is left alone.
+   * @private
+   */
+  _readerJoined(event) {
+    if (event === 'data' && this._pausedForNobody) {
+      this._pausedForNobody = false;
+      this.stream.resume();
+    }
   }
 
   /**
