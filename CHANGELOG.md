@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The `UnsupportedCapabilityError` that refuses an object format plumbing does not know now names git's answer, quoted, as in `The repository's object format is "sha3"; updateRef supports sha1 and sha256 repositories`, and says `The repository's object format answer was empty` for an empty answer, where it used to read `object format is ;`. The error's `details.objectFormat` still holds the answer as given (git-stunts/plumbing#88).
+- The `UnsupportedCapabilityError` that refuses an object format plumbing does not know now names git's answer, quoted, as in `The repository's object format is "sha3"; updateRef supports sha1 and sha256 repositories`, and says `The repository's object format answer was empty` for an empty answer, where it used to read `object format is ;`. The error's `details.objectFormat` still holds the parsed format, with surrounding whitespace trimmed (git-stunts/plumbing#88).
 
 ### Security
 
