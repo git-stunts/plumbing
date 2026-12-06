@@ -176,7 +176,7 @@ describe('object-format answers that are not a format', () => {
         new GitRepositoryService({ plumbing: git }).updateRef({ ref: 'refs/heads/main', newSha: commit })
       );
       expect(failure).toBeInstanceOf(UnsupportedCapabilityError);
-      expect(failure.message).toMatch(/supports sha1 and sha256 repositories/u);
+      expect(failure.message).toMatch(/object format answer was empty; updateRef supports sha1 and sha256 repositories/u);
 
       await expectShortIdRefused(git, calls, commit);
       expect(reads.plain).toBe(2);
@@ -209,6 +209,52 @@ describe('GitObjectFormat.parse', () => {
   for (const answer of ['--show-object-format', '--show-object-format\n']) {
     it(`reads ${JSON.stringify(answer)}, git before 2.29 echoing the option, as sha1`, () => {
       expect(GitObjectFormat.parse(answer)).toBe('sha1');
+    });
+  }
+});
+
+// Oracle: git-stunts/plumbing#88. The refusal names what git answered, quoted,
+// so an operator can see it; an empty answer is said to be empty instead of
+// leaving a gap ("object format is ;").
+describe('GitObjectFormat.requireKnown', () => {
+  const refusalOf = (format) => {
+    try {
+      GitObjectFormat.requireKnown(format, 'updateRef', 'GitRepositoryService.updateRef');
+    } catch (thrown) {
+      return thrown;
+    }
+    return null;
+  };
+
+  it('says an empty answer was empty', () => {
+    const error = refusalOf('');
+
+    expect(error).toBeInstanceOf(UnsupportedCapabilityError);
+    expect(error.message).toBe(
+      "The repository's object format answer was empty; updateRef supports sha1 and sha256 repositories"
+    );
+    expect(error.details.objectFormat).toBe('');
+  });
+
+  for (const [answer, quoted] of [
+    ['sha3', '"sha3"'],
+    ['sha256\nwarning', '"sha256\\nwarning"'],
+    ['  ', '"  "'],
+  ]) {
+    it(`quotes the unknown answer ${JSON.stringify(answer)}`, () => {
+      const error = refusalOf(answer);
+
+      expect(error).toBeInstanceOf(UnsupportedCapabilityError);
+      expect(error.message).toBe(
+        `The repository's object format is ${quoted}; updateRef supports sha1 and sha256 repositories`
+      );
+      expect(error.details.objectFormat).toBe(answer);
+    });
+  }
+
+  for (const format of ['sha1', 'sha256']) {
+    it(`accepts ${format}`, () => {
+      expect(refusalOf(format)).toBe(null);
     });
   }
 });
