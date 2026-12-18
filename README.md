@@ -1,5 +1,7 @@
 # @git-stunts/plumbing
 
+[![GitHub stars](https://img.shields.io/github/stars/git-stunts/plumbing?style=social)](https://github.com/git-stunts/plumbing) If @git-stunts/plumbing is useful to you, a star on GitHub helps other people find it.
+
 [![npm version](https://img.shields.io/npm/v/@git-stunts/plumbing.svg)](https://www.npmjs.com/package/@git-stunts/plumbing)
 [![License](https://img.shields.io/npm/l/@git-stunts/plumbing.svg)](LICENSE)
 [![CI](https://github.com/git-stunts/plumbing/actions/workflows/ci.yml/badge.svg)](https://github.com/git-stunts/plumbing/actions/workflows/ci.yml)
