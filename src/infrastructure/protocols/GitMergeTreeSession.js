@@ -273,6 +273,7 @@ export default class GitMergeTreeSession {
  * @returns {boolean}
  */
 function stoppedAnswering(error) {
+  // ByteReader in this copy raises it, never a runner, so instanceof is exact.
   return error instanceof GitProtocolError && error.details?.reason === 'end-of-output';
 }
 

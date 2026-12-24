@@ -29,6 +29,8 @@ import GitProtocolError from './src/domain/errors/GitProtocolError.js';
 import InvalidArgumentError from './src/domain/errors/InvalidArgumentError.js';
 import UnsupportedCapabilityError from './src/domain/errors/UnsupportedCapabilityError.js';
 import SessionTerminatedError from './src/domain/errors/SessionTerminatedError.js';
+import PlumbingErrorCode from './src/domain/errors/PlumbingErrorCode.js';
+import isPlumbingError from './src/domain/errors/isPlumbingError.js';
 import CommandSanitizer from './src/domain/services/CommandSanitizer.js';
 import ShellRunnerFactory from './src/infrastructure/factories/ShellRunnerFactory.js';
 import GitRepositoryService from './src/domain/services/GitRepositoryService.js';
@@ -147,6 +149,8 @@ export {
   InvalidArgumentError,
   UnsupportedCapabilityError,
   SessionTerminatedError,
+  PlumbingErrorCode,
+  isPlumbingError,
   CommandSession,
   GitCatFileSession,
   GitFastImportSession,
@@ -356,7 +360,7 @@ export default class GitPlumbing {
       const result = await this.runner(options);
       return new GitStream(result.stdoutStream, result.exitPromise);
     } catch (err) {
-      if (err instanceof GitPlumbingError) {
+      if (isPlumbingError(err)) {
         throw err;
       }
       throw new GitPlumbingError(err.message, 'GitPlumbing.executeStream', {
@@ -402,7 +406,7 @@ export default class GitPlumbing {
       });
       return new CommandSession(await this.sessionRunner(options));
     } catch (error) {
-      if (error instanceof GitPlumbingError) {
+      if (isPlumbingError(error)) {
         throw error;
       }
       throw new GitPlumbingError(error.message, 'GitPlumbing.openSession', {

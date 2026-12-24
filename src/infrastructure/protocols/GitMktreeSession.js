@@ -1,4 +1,4 @@
-import GitPlumbingError from '../../domain/errors/GitPlumbingError.js';
+import isPlumbingError from '../../domain/errors/isPlumbingError.js';
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
 import ByteReader from '../ByteReader.js';
@@ -285,7 +285,7 @@ function validateBatchTotals(entries, bytes) {
 }
 
 function isClosedMktreeInput(error) {
-  if (error instanceof GitPlumbingError) {
+  if (isPlumbingError(error)) {
     return error.details?.code === 'SESSION_INPUT_CLOSED';
   }
   return error instanceof Error && error.code === 'EPIPE';

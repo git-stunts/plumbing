@@ -4,6 +4,8 @@
 
 import GitPlumbingError from '../errors/GitPlumbingError.js';
 import GitRepositoryLockedError from '../errors/GitRepositoryLockedError.js';
+import isPlumbingError from '../errors/isPlumbingError.js';
+import PlumbingErrorCode from '../errors/PlumbingErrorCode.js';
 
 /**
  * Classifies Git errors based on exit codes and stderr patterns.
@@ -81,6 +83,8 @@ export default class GitErrorClassifier {
    * @returns {boolean}
    */
   isRetryable(err) {
-    return err instanceof GitRepositoryLockedError;
+    // By class within this copy, by code across copies.
+    return err instanceof GitRepositoryLockedError
+      || isPlumbingError(err, PlumbingErrorCode.GIT_REPOSITORY_LOCKED);
   }
 }
