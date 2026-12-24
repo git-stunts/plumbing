@@ -47,6 +47,7 @@ import './support/LoadErrorsCopy.test.js';
 import './domain/services/ByteMeasurer.test.js';
 import './domain/services/CommandSanitizer.test.js';
 import './domain/services/EnvironmentPolicy.test.js';
+import './domain/services/ExecutionOrchestrator.test.js';
 import './domain/services/GitCommandBuilder.test.js';
 import './domain/services/GitErrorClassifier.test.js';
 import './domain/services/GitNumstatDecoder.test.js';
