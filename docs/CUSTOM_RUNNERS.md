@@ -116,6 +116,25 @@ ShellRunnerFactory.register('remote-ssh', SshRunner);
 const git = await GitPlumbing.createDefault({ env: 'remote-ssh' });
 ```
 
+## The object-format read
+
+Plumbing 4 reads the repository's object format, `sha1` or `sha256`, in the five operations of Table 1, before they hand git an object id, because git in a SHA-256 repository expands a 40-digit id as an abbreviation instead of refusing it (git-stunts/plumbing#34). `revParse()` and the cat-file, mktree and update-ref sessions (`openCatFileSession()`, `openMktreeSession()`, `openUpdateRefSession()`) pass ids to git without reading it. The read reaches a custom runner as an ordinary `run()` call with `command: "git"`, like any other command, so a runner that runs git as asked answers it correctly. The rules below are those of [`src/domain/services/GitObjectFormat.js`](../src/domain/services/GitObjectFormat.js) and, for the combined reads, `combinedAnswer()` in [`index.js`](../index.js). Plumbing trims the whole answer before it reads it.
+
+| Caller | `args` the runner receives | Format answers accepted |
+| --- | --- | --- |
+| `updateRef()`, `writeCommit()`, and `writeTree()` of a tree with entries | `rev-parse --show-object-format` | `sha1`, `sha256`, or `--show-object-format` (read as `sha1`) |
+| `changedFiles()` (git 2.41 or later) | `rev-parse --path-format=absolute --git-path objects --show-object-format` | `sha1` or `sha256`, on the line after the objects path |
+| `openMergeTreeSession()` (git 2.43 or later) | `rev-parse --path-format=absolute --git-path objects --show-object-format --is-shallow-repository` | `sha1` or `sha256`, on the line after the objects path |
+
+_Table 1. The object-format reads a custom runner receives. `--path-format=absolute` prints nothing of its own, so git normally answers `changedFiles()` on 2 lines (the objects path, then the format) and merge-tree sessions on 3 (then `true` or `false` for `--is-shallow-repository`). The table covers only the format line._
+
+If the objects directory path contains a newline, Git emits it as part of the path. The combined answer then has too many lines, so both operations refuse it even when the runner forwards Git's output unchanged. The plain read does not include the path.
+
+- **Accepted.** git 2.29 and later print `sha1` or `sha256`. git before 2.29 does not know `--show-object-format` and prints the option back, so the plain read, and only it, takes an answer of exactly `--show-object-format` as `sha1`: SHA-256 repositories need git 2.29 or later. The combined reads run only on git 2.41 or later, so they accept `sha1` and `sha256` alone.
+- **Refused.** Every other format answer is refused with an `UnsupportedCapabilityError` whose `details.objectFormat` holds it, and the operation goes no further: no `update-ref`, `mktree`, `commit-tree`, `diff-tree` or merge-tree session runs. That includes an empty answer (no git prints nothing; a runner that returns `''` for calls it does not handle does), another spelling such as `SHA256`, extra lines, and an error message on stdout. In 4.0.0-rc.1 the plain read took an empty answer as `sha1`; git-stunts/plumbing#47 refuses it. A read that fails, with a nonzero exit or a thrown error, fails the operation as any other command does: plumbing classifies a nonzero exit as it would for any git command, retrying an exit it classifies as a locked repository up to 3 attempts by default, and passes on an error the runner throws, wrapped in a `GitPlumbingError` with the original in `details.originalError` unless it already is a `GitPlumbingError`.
+- **Remembered.** An accepted format is remembered for the plumbing instance, so a later operation can reuse it. A refused or failed plain read is retried when the format is requested again. A combined read runs every time because it also needs the objects path. A successful combined read can supply the format for a later plain operation. A refused or failed combined read leaves any previously accepted format in place. A plumbing whose `cwd` is relative (`.`, the default) reads the format on every call because the process may have moved to another repository.
+- **No read.** `writeTree()` of an empty tree checks no object id and reads nothing.
+
 ## The Optional CommandSessionRunner Contract
 
 A custom runner may also implement `open()` to support long-lived duplex Git
@@ -181,7 +200,7 @@ environment and the caller's overrides, and removes `XDG_CONFIG_HOME`:
 | `GIT_CONFIG_NOSYSTEM` | `1` |
 | `GIT_ATTR_NOSYSTEM` | `1` |
 
-_Table 1. The environment of an isolated session. The built-in runners apply it with `EnvironmentPolicy.isolate()`._
+_Table 2. The environment of an isolated session. The built-in runners apply it with `EnvironmentPolicy.isolate()`._
 
 It then declares the capability on its session port:
 

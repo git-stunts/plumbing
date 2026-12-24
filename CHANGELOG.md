@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Gitlink entries in written trees**: `GitTree.toMktreeFormat()` takes each entry's type from its mode, so a mode-`160000` gitlink (a submodule commit) is written as `160000 commit <id>\t<path>`, not `blob`. `GitPersistenceService.writeTree()` can now write a tree that holds a gitlink entry, in SHA-1 and SHA-256 repositories; before, `git mktree` refused it with `object type (blob) doesn't match mode type (commit)`. This writes the tree entry only: plumbing does not write `.gitmodules`, and it does not clone, fetch or update submodules. Every other tree is written as before (git-stunts/plumbing#46).
 - The `UnsupportedCapabilityError` that refuses an object format plumbing does not know now names git's answer, quoted, as in `The repository's object format is "sha3"; updateRef supports sha1 and sha256 repositories`, and says `The repository's object format answer was empty` for an empty answer, where it used to read `object format is ;`. The error's `details.objectFormat` still holds the format value used for the refusal (git-stunts/plumbing#88).
+### Added
+
+- **The object-format read, for runner authors**: `docs/CUSTOM_RUNNERS.md` explains the `git rev-parse --show-object-format` calls a custom runner receives from `updateRef()`, `writeTree()`, `writeCommit()`, `changedFiles()` and merge-tree sessions, which answers are accepted, read as `sha1` or refused, and that a refused answer is not remembered (git-stunts/plumbing#89).
 
 ### Security
 
