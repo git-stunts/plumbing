@@ -82,3 +82,20 @@ describe('mktree closed transport classification', () => {
     });
   }
 });
+
+describe('mktree closed transport across package copies', () => {
+  // Oracle: git-stunts/plumbing#70 and git-stunts/git-warp#1242. A session
+  // whose transport was built against another copy of plumbing reports closed
+  // input with that copy's error class; it is still a closed pipe.
+  it('classifies closed input raised by another copy of plumbing', async () => {
+    const { loadErrorsCopy } = await import('./support/load-errors-copy.js');
+    const copy = await loadErrorsCopy();
+    const cause = new copy.GitPlumbingError('input closed', 'write', { code: 'SESSION_INPUT_CLOSED' });
+    const fixture = command(cause);
+    const writer = new GitMktreeSession(fixture.session);
+    await expect(writer.write([ENTRY])).rejects.toMatchObject({
+      name: 'GitProtocolError', details: { code: 'GIT_PROTOCOL_ERROR', cause },
+    });
+    expect(fixture.terminations()).toBe(1);
+  });
+});

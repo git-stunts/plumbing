@@ -4,6 +4,7 @@
 
 import GitErrorClassifier from './GitErrorClassifier.js';
 import GitPlumbingError from '../errors/GitPlumbingError.js';
+import isPlumbingError from '../errors/isPlumbingError.js';
 
 /**
  * ExecutionOrchestrator manages the retry and failure detection logic for Git commands.
@@ -76,8 +77,8 @@ export default class ExecutionOrchestrator {
 
         return stdout.trim();
       } catch (err) {
-        // Rethrow classified GitPlumbingErrors, wrap others
-        if (err instanceof GitPlumbingError) {
+        // Rethrow plumbing errors from any copy of plumbing, wrap others
+        if (isPlumbingError(err)) {
           throw err;
         }
         throw new GitPlumbingError(err.message, 'ExecutionOrchestrator.orchestrate', { 

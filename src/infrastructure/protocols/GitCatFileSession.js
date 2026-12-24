@@ -258,6 +258,8 @@ export default class GitCatFileSession {
   }
 }
 
+// GitObjectMissingError here is always raised by this module, never by a runner,
+// so instanceof is exact; isPlumbingError is for errors from outside.
 function isRecoverableReadError(error) {
   return (
     error instanceof GitObjectMissingError ||
