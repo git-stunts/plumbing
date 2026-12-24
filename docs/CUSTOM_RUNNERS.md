@@ -128,6 +128,8 @@ Plumbing 4 reads the repository's object format, `sha1` or `sha256`, in the five
 
 _Table 1. The object-format reads a custom runner receives. `--path-format=absolute` prints nothing of its own, so git normally answers `changedFiles()` on 2 lines (the objects path, then the format) and merge-tree sessions on 3 (then `true` or `false` for `--is-shallow-repository`). The table covers only the format line._
 
+`changedFiles()` and `openMergeTreeSession()` first require a session runner with the isolation capability described below, then check `git --version`. A runner that has only `run()`, like the SSH example above, is refused with an `UnsupportedCapabilityError` before it receives the combined read.
+
 If the objects directory path contains a newline, Git emits it as part of the path. The combined answer then has too many lines, so both operations refuse it even when the runner forwards Git's output unchanged. The plain read does not include the path.
 
 - **Accepted.** git 2.29 and later print `sha1` or `sha256`. git before 2.29 does not know `--show-object-format` and prints the option back, so the plain read, and only it, takes an answer of exactly `--show-object-format` as `sha1`: SHA-256 repositories need git 2.29 or later. The combined reads run only on git 2.41 or later, so they accept `sha1` and `sha256` alone.
