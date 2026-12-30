@@ -164,6 +164,15 @@ await git.execute({
 - No retry starts at or after the cutoff, whether the last attempt ended there, the backoff would reach it, or the backoff timer woke late. The call then rejects with the last attempt's error.
 - `totalTimeout: 0` disables the budget; `maxAttempts` still applies.
 
+The budget does not stop a running process. The `timeout` option of `execute()` does: it is the deadline of each attempt's process (default 120,000 ms), every attempt gets all of it, and an attempt it stops rejects with a timeout error and is not retried. Changing one does not change the other, so a long command needs a longer `timeout`, not a longer `totalTimeout`:
+
+```javascript
+await git.execute({
+  args: ['repack', '--geometric=2', '-d'],
+  timeout: 1800000, // each attempt may run for 30 minutes
+});
+```
+
 Up to 4.0.0-rc.1, a command that ended after the budget rejected with `Total operation timeout exceeded after …ms`, even when git had succeeded. That error no longer exists (git-stunts/plumbing#104).
 
 ## 5. Telemetry & Observability

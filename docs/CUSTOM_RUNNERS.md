@@ -20,7 +20,7 @@ The `options` object contains:
 - `args`: An array of string arguments.
 - `cwd`: The working directory for the process.
 - `input`: Optional `string` or `Uint8Array` to be piped to `stdin`.
-- `timeout`: Maximum execution time in milliseconds.
+- `timeout`: Maximum execution time in milliseconds: the caller's `timeout` option of `execute()` or `executeStream()`, or 120,000. Each retry is a new `run()` call with the same value.
 - `env`: An object containing environment variable overrides.
 
 #### `RunnerResult`

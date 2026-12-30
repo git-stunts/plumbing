@@ -86,6 +86,18 @@ function commitArgument(name, value) {
 }
 
 /**
+ * Refuses a limit that is not a positive safe integer.
+ * @param {string} name
+ * @param {unknown} value
+ * @param {string} operation
+ */
+function requirePositiveInteger(name, value, operation) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new InvalidArgumentError(`${name} must be a positive integer`, operation, { [name]: value });
+  }
+}
+
+/**
  * Splits the combined `rev-parse --git-path objects --show-object-format …`
  * answer of changedFiles() and merge-tree sessions into its `count` lines:
  * the objects path, the object format, and any lines after it. These need git
@@ -312,8 +324,12 @@ export default class GitPlumbing {
    * @param {number} [options.maxBytes=DEFAULT_MAX_BUFFER_SIZE] - Maximum buffer size.
    * @param {string} [options.traceId] - Correlation ID for the command.
    * @param {CommandRetryPolicy} [options.retryPolicy] - Strategy for retrying failed commands.
+   * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of each attempt's process in
+   *   milliseconds. It is separate from `retryPolicy.totalTimeout`, which decides only whether
+   *   another attempt may start.
    * @returns {Promise<string>} - The trimmed stdout.
-   * @throws {GitPlumbingError} - If the command fails or buffer is exceeded.
+   * @throws {InvalidArgumentError} - If `timeout` is not a positive integer; no process starts.
+   * @throws {GitPlumbingError} - If the command fails, times out or buffer is exceeded.
    */
   async execute({
     args,
@@ -322,10 +338,12 @@ export default class GitPlumbing {
     maxBytes = DEFAULT_MAX_BUFFER_SIZE,
     traceId = Math.random().toString(36).substring(7),
     retryPolicy = CommandRetryPolicy.default(),
+    timeout = DEFAULT_COMMAND_TIMEOUT,
   }) {
+    requirePositiveInteger('timeout', timeout, 'GitPlumbing.execute');
     return this.orchestrator.orchestrate({
       execute: async () => {
-        const stream = await this.executeStream({ args, input, env });
+        const stream = await this.executeStream({ args, input, env, timeout });
         const stdout = await stream.collect({ maxBytes, asString: true });
         const result = await stream.finished;
         return { stdout, result };
@@ -342,10 +360,13 @@ export default class GitPlumbing {
    * @param {string[]} options.args - Array of git arguments.
    * @param {string|Uint8Array} [options.input] - Optional stdin input.
    * @param {Object} [options.env] - Optional environment overrides.
+   * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of the process in milliseconds.
    * @returns {Promise<GitStream>} - The unified stdout stream wrapper.
+   * @throws {InvalidArgumentError} - If `timeout` is not a positive integer; no process starts.
    * @throws {GitPlumbingError} - If command setup fails.
    */
-  async executeStream({ args, input, env }) {
+  async executeStream({ args, input, env, timeout = DEFAULT_COMMAND_TIMEOUT }) {
+    requirePositiveInteger('timeout', timeout, 'GitPlumbing.executeStream');
     this.sanitizer.sanitize(args);
 
     const options = RunnerOptionsSchema.parse({
@@ -354,6 +375,7 @@ export default class GitPlumbing {
       cwd: this.cwd,
       input,
       env,
+      timeout,
     });
 
     try {
@@ -663,9 +685,7 @@ export default class GitPlumbing {
       throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
     }
     for (const [name, value] of Object.entries({ maxBytes, timeout })) {
-      if (!Number.isSafeInteger(value) || value <= 0) {
-        throw new InvalidArgumentError(`${name} must be a positive integer`, CHANGED_FILES, { [name]: value });
-      }
+      requirePositiveInteger(name, value, CHANGED_FILES);
     }
     this._requireIsolatedSessions(CHANGED_FILES);
     await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);

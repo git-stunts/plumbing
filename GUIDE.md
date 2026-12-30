@@ -42,6 +42,23 @@ const largeOutput = await git.execute({
 });
 ```
 
+### Deadlines
+
+Each git process has **120 seconds** to finish. Pass `timeout`, in milliseconds, to `execute` or `executeStream` on the plumbing instance to give one call a shorter or longer deadline:
+
+```javascript
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+
+await plumbing.execute({
+  args: ['repack', '--geometric=2', '-d'],
+  timeout: 30 * 60 * 1000 // Allow each attempt 30 minutes
+});
+```
+
+- The deadline is **per attempt**: a retry gets the whole `timeout` again. It is separate from `retryPolicy.totalTimeout`, which decides only whether another attempt may start; see [the retry budget](./ADVANCED_GUIDE.md#the-retry-budget).
+- At the deadline plumbing stops the process. `execute` rejects with `Git command timed out (code …)` and `details.timedOut: true`, does not retry, and never returns the partial output as success. With `executeStream`, await `stream.finished` and check `timedOut`: when it is true, what you read is incomplete.
+- `timeout` must be a positive integer; anything else is an `InvalidArgumentError`, and no process starts. Keep it at or below 2,147,483,647 (about 24.8 days): JavaScript timers cannot wait longer, and Node fires a longer one after 1 ms.
+
 ## 3. Working with Entities
 
 `plumbing` provides lightweight domain entities for core Git concepts. These are not just plain objects; they are validated via **Zod** schemas.
