@@ -648,7 +648,8 @@ describe('long-lived Git protocol sessions', () => {
       rejection = error;
     }
     expect(rejection).toBeInstanceOf(GitProtocolError);
-    expect(Number.isInteger(rejection.details.result.code)).toBe(true);
+    // 128 when git left by itself, null when the session's own SIGTERM came first.
+    expect([128, null]).toContain(rejection.details.result.code);
     await expect(
       writer.update({
         ref: 'refs/plumbing/rejected-session',

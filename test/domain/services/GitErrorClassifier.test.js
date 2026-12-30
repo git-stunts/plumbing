@@ -52,6 +52,25 @@ describe('GitErrorClassifier', () => {
     expect(error.message).toBe('Meaning of life error');
   });
 
+  it('gives a custom rule the signal, and no code, of a killed command', () => {
+    const seen = [];
+    const customClassifier = new GitErrorClassifier({
+      customRules: [{
+        test: (code, stderr, signal) => {
+          seen.push([code, stderr, signal]);
+          return signal === 'SIGKILL';
+        },
+        create: ({ code, signal, operation }) => new GitRepositoryLockedError(`${code} ${signal}`, operation),
+      }],
+    });
+
+    const error = customClassifier.classify({ ...baseOptions, code: 137, signal: 'SIGKILL', stderr: 'gone' });
+
+    expect(seen).toEqual([[null, 'gone', 'SIGKILL']]);
+    expect(error.message).toBe('null SIGKILL');
+    expect(customClassifier.isRetryable(error)).toBe(true);
+  });
+
   it('classifies generic failures as GitPlumbingError', () => {
     const error = classifier.classify({
       ...baseOptions,

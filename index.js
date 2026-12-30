@@ -36,6 +36,7 @@ import CommandSanitizer from './src/domain/services/CommandSanitizer.js';
 import ShellRunnerFactory from './src/infrastructure/factories/ShellRunnerFactory.js';
 import GitRepositoryService from './src/domain/services/GitRepositoryService.js';
 import ExecutionOrchestrator from './src/domain/services/ExecutionOrchestrator.js';
+import CommandEnding from './src/domain/value-objects/CommandEnding.js';
 import GitErrorClassifier from './src/domain/services/GitErrorClassifier.js';
 import GitBinaryChecker from './src/domain/services/GitBinaryChecker.js';
 import GitCommandBuilder from './src/domain/services/GitCommandBuilder.js';
@@ -402,6 +403,7 @@ export default class GitPlumbing {
       }
       throw new GitPlumbingError(err.message, 'GitPlumbing.executeStream', {
         args,
+        code: null,
         originalError: err,
       });
     }
@@ -818,11 +820,12 @@ export default class GitPlumbing {
           throw new GitObjectMissingError(oid, CHANGED_FILES, { args, stderr, exitCode: result.code });
         }
       }
-      throw new GitPlumbingError(`git diff-tree failed: ${stderr.trim()}`, CHANGED_FILES, {
+      throw new GitPlumbingError(`git diff-tree failed: ${stderr.trim() || CommandEnding.ofSession(result).describe()}`, CHANGED_FILES, {
         code: 'GIT_DIFF_TREE_FAILED',
         args,
         stderr,
         exitCode: result.code,
+        signal: result.signal ?? null,
       });
     }
     if (/rename detection was skipped|diff\.renameLimit/u.test(stderr)) {
@@ -843,15 +846,14 @@ export default class GitPlumbing {
 
   /**
    * Executes a git command and returns both stdout and exit status without throwing on non-zero exit.
-   * A command stopped at its deadline has no status of its own, so it rejects as execute() does.
+   * A command that a deadline or a signal ended, or that did not start, has no status of its own,
+   * so it rejects as execute() does.
    * @param {Object} options
    * @param {string[]} options.args - Array of git arguments.
    * @param {number} [options.maxBytes] - Maximum buffer size.
    * @returns {Promise<{stdout: string, status: number, latency: number}>}
-   * @throws {GitPlumbingError} - If the command times out (`details.timedOut`), its output passes
-   *   `maxBytes`, or the runner throws. A command that cannot start, such as a missing binary or
-   *   working directory, makes the Bun and Deno runners throw; the Node runner reports exit code 1,
-   *   so there the call resolves with empty output and status 1.
+   * @throws {GitPlumbingError} - If the command times out (`details.timedOut`), a signal ends it
+   *   (`details.signal`), it does not start (`details.originalError`), or its output passes `maxBytes`.
    */
   async executeWithStatus({ args, maxBytes }) {
     const startTime = performance.now();
@@ -864,25 +866,28 @@ export default class GitPlumbing {
     } catch (err) {
       throw new GitPlumbingError(err.message, 'GitPlumbing.executeWithStatus', {
         args,
+        code: null,
         originalError: err,
         latency: performance.now() - startTime,
       });
     }
 
     const latency = performance.now() - startTime;
-    if (result.timedOut === true) {
+    const ending = new CommandEnding(result);
+    if (ending.code === null) {
       throw new GitErrorClassifier().classify({
-        code: result.code,
+        code: null,
         stderr: result.stderr,
-        timedOut: true,
-        signal: result.signal ?? null,
+        timedOut: ending.timedOut,
+        signal: ending.signal,
+        error: ending.error,
         args,
         stdout,
         latency,
         operation: 'GitPlumbing.executeWithStatus',
       });
     }
-    return { stdout: stdout.trim(), status: result.code || 0, latency };
+    return { stdout: stdout.trim(), status: ending.code, latency };
   }
 
   /**

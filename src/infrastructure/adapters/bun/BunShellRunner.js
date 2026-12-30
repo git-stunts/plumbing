@@ -42,15 +42,20 @@ export default class BunShellRunner {
   }
 
   /**
-   * Resolves with the leader's exit, which does not wait for its pipes.
+   * Resolves with the leader's exit, which does not wait for its pipes. Bun gives
+   * a killed leader the code 128 + signal number; that is not a code of the
+   * leader, so it is `null` here (git-stunts/plumbing#115).
    * @param {import('bun').Subprocess} child
-   * @returns {Promise<{code: number, signal: string|null, error?: Error}>}
+   * @returns {Promise<{code: number|null, signal: string|null, error?: Error}>}
    * @private
    */
   static _exited(child) {
     return child.exited.then(
-      (code) => ({ code, signal: BunShellRunner._signalName(child.signalCode) }),
-      (error) => ({ code: 1, signal: null, error })
+      (code) => {
+        const signal = BunShellRunner._signalName(child.signalCode);
+        return { code: signal === null ? code : null, signal };
+      },
+      (error) => ({ code: null, signal: null, error })
     );
   }
 
@@ -152,7 +157,7 @@ export default class BunShellRunner {
     }).then(async ({ code, signal, error, timedOut }) => {
       group.complete();
       return {
-        code: timedOut && code === 0 ? 1 : code,
+        code: timedOut ? null : code,
         ...(error === undefined ? {} : { error }),
         signal,
         stderr: await stderrPromise,
@@ -222,7 +227,7 @@ export default class BunShellRunner {
     }).then(async ({ code, signal, error, timedOut }) => {
       group.complete();
       return {
-        code: timedOut && code === 0 ? 1 : code,
+        code: timedOut ? null : code,
         ...(error === undefined ? {} : { error }),
         signal,
         stderr: await stderrPromise,

@@ -34,15 +34,20 @@ The `exitPromise` must resolve to:
 
 ```typescript
 {
-  code: number;                  // Exit code (0 for success; never 0 after a timeout)
+  code: number | null;           // The exit code of the process; null when it gave none
   stderr: string;                // Captured stderr content
   timedOut: boolean;             // Whether the call was stopped at its deadline
   signal?: string | null;        // The signal the leader died of, whoever sent it
+  error?: Error;                 // Why no exit was observed, such as a failed start
   groupSignalError?: Error;      // Set when a signal to the process group was refused
 }
 ```
 
-`timedOut` outranks `code`. Only the boolean `true` counts: any other value, such as `1` or `'yes'`, is read as no timeout. When a runner reports `timedOut: true`, `execute()` rejects with its timeout error (`Git command timed out (code …)`, `details.timedOut: true`) and does not retry, even if `code` is 0: a command stopped at its deadline did not finish, so its output may be only a prefix, and `execute()` keeps it in `details.stdout` instead of returning it (git-stunts/plumbing#98). `executeWithStatus()` rejects with the same error instead of returning a status (git-stunts/plumbing#105). Report a nonzero `code` with a timeout all the same, for callers of `executeStream()` that check `code` alone.
+`code` is a number only when the process itself exited with it. Report `null` for a process that a deadline or a signal ended, or that did not start, and give the reason in `timedOut`, `signal` or `error`. Do not invent a number: several git commands use exit code 1 for "no" (`git symbolic-ref --quiet` for "not a symbolic ref"), so a caller reads an invented 1 as an answer of git (git-stunts/plumbing#115). When a runner reports a number together with `timedOut: true`, a `signal` or an `error`, `execute()` and `executeWithStatus()` drop the number: they reject with `details.code: null`, and do not read a lock from it. A result with neither a code nor a reason rejects too.
+
+A caller of `executeStream()` or of a session reads the result itself. Compare with `code === 0` or `code !== 0`. Do not write `code ?? 0` or `code || 0`: they read `null` as success.
+
+`timedOut` outranks `code`. Only the boolean `true` counts: any other value, such as `1` or `'yes'`, is read as no timeout. When a runner reports `timedOut: true`, `execute()` rejects with its timeout error (`Git command timed out`, with the signal if there was one, and `details.timedOut: true`) and does not retry, even if `code` is 0: a command stopped at its deadline did not finish, so its output may be only a prefix, and `execute()` keeps it in `details.stdout` instead of returning it (git-stunts/plumbing#98). `executeWithStatus()` rejects with the same error instead of returning a status (git-stunts/plumbing#105). Never report 0 with a timeout: a caller of `executeStream()` that checks `code` alone reads it as success.
 
 A process is complete when it has exited **and** both of its output pipes have
 ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential
@@ -61,11 +66,14 @@ The built-in runners keep to these rules:
   group id is never signalled again: the leader may have been reaped and its
   id reused.
 - **`signal` and `code`.** `signal` is the signal the leader died of, whoever
-  sent it. A deadline that kills git reports `timedOut: true` and
-  `signal: "SIGKILL"`, with `code` 137 on Bun and Deno and 1 on Node. A deadline
+  sent it. `code` is `null` in each of these cases, on every runtime. A deadline
+  that kills git reports `timedOut: true` and `signal: "SIGKILL"`. A deadline
   that fires after git has exited, while a helper holds a pipe, reports
-  `timedOut: true`, `signal: null` and a nonzero `code`. A process killed by a
-  signal of its own reports `timedOut: false` and that `signal`.
+  `timedOut: true` and `signal: null`. A process killed by a signal of its own
+  reports `timedOut: false` and that `signal`.
+- **A failed start.** On Node, `exitPromise` resolves with `code: null` and the
+  `error`. On Bun and Deno `run()` throws. `execute()` rejects in both cases,
+  with `details.code: null` and the cause in `details.originalError`.
 - **Unread output.** Both pipes are drained continuously, so completion never
   waits on output nobody reads. While nobody reads `stdoutStream`, the runner
   keeps up to 10 MiB (`DEFAULT_MAX_BUFFER_SIZE`) for a later reader; past that
@@ -161,7 +169,7 @@ The result contract is:
 interface SessionRunnerResult {
   stdoutStream: ReadableStream<Uint8Array> | NodeJS.ReadableStream;
   finished: Promise<{
-    code: number;
+    code: number | null;
     error?: Error;
     stderr: string;
     signal?: string | null;
@@ -185,8 +193,11 @@ stderr once git has exited, so `finished` settles once git exits after that
 `SIGTERM`, even when the output was never read. A session without a `timeout`
 whose git ignores `SIGTERM` keeps `finished` pending, and so does one waiting on
 a helper that holds a pipe, until `terminate()`.
-Spawn failures are represented by a completed session with a nonzero code and
-an `error`; they do not bypass the `finished` contract.
+`code` follows the rule of `run()`: it is `null` after a timeout, after a signal,
+and after a failed start. Spawn failures are represented by a completed session
+with `code: null` and an `error`; they do not bypass the `finished` contract. An
+`error` beside a number is a failure of the input, and the number stays git's
+exit code.
 
 ### Isolated sessions
 

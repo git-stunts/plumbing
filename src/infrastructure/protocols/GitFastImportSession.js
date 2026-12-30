@@ -1,4 +1,5 @@
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
+import CommandEnding from '../../domain/value-objects/CommandEnding.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
 import ByteReader from '../ByteReader.js';
 
@@ -108,7 +109,7 @@ export default class GitFastImportSession {
         const result = await this._session.finished;
         if (result.code !== 0) {
           throw new GitProtocolError(
-            `git fast-import exited ${result.code}: ${result.stderr}`,
+            `git fast-import ${CommandEnding.ofSession(result).describe()}: ${result.stderr}`,
             'GitFastImportSession.close',
             { result }
           );

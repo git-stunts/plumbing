@@ -1,5 +1,6 @@
 import GitPlumbingError from '../../domain/errors/GitPlumbingError.js';
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
+import CommandEnding from '../../domain/value-objects/CommandEnding.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
 import SessionTerminatedError from '../../domain/errors/SessionTerminatedError.js';
 import UnsupportedCapabilityError from '../../domain/errors/UnsupportedCapabilityError.js';
@@ -166,7 +167,7 @@ export default class GitMergeTreeSession {
     const result = await session.finished;
     if (writeError !== null || result.code !== 0) {
       throw this._failure(
-        writeError ?? new GitProtocolError(`git merge-tree exited ${result.code}`, OPERATION, { result }),
+        writeError ?? new GitProtocolError(`git merge-tree ${CommandEnding.ofSession(result).describe()}`, OPERATION, { result }),
         result,
         results.length,
         true
@@ -295,7 +296,7 @@ function explain(result, answered, operation) {
   if (result.code === 0 && !result.signal) {
     return null;
   }
-  const reason = result.stderr.trim() || (result.signal ? `killed by ${result.signal}` : `exit ${result.code}`);
+  const reason = result.stderr.trim() || CommandEnding.ofSession(result).describe();
   return new GitPlumbingError(`git merge-tree failed: ${reason}`, operation, {
     ...details,
     code: 'MERGE_TREE_FAILED',

@@ -2,6 +2,7 @@
  * @fileoverview GitErrorClassifier - Domain service for categorizing Git errors
  */
 
+import CommandEnding from '../value-objects/CommandEnding.js';
 import GitPlumbingError from '../errors/GitPlumbingError.js';
 import GitRepositoryLockedError from '../errors/GitRepositoryLockedError.js';
 import isPlumbingError from '../errors/isPlumbingError.js';
@@ -13,7 +14,8 @@ import PlumbingErrorCode from '../errors/PlumbingErrorCode.js';
 export default class GitErrorClassifier {
   /**
    * @param {Object} [options]
-   * @param {Array<{test: function(number, string): boolean, create: function(Object): Error}>} [options.customRules=[]]
+   * @param {Array<{test: function(number|null, string, string|null): boolean, create: function(Object): Error}>} [options.customRules=[]]
+   *   `test` receives the exit code, stderr and the signal. The code is `null` when the process gave none.
    */
   constructor({ customRules = [] } = {}) {
     /** @private */
@@ -23,10 +25,11 @@ export default class GitErrorClassifier {
   /**
    * Classifies a Git command failure.
    * @param {Object} options
-   * @param {number} options.code
+   * @param {number|null} options.code - Reported in `details` only when the process itself exited with it.
    * @param {string} options.stderr
    * @param {boolean} [options.timedOut=false] - Whether the runner stopped the command at its deadline.
    * @param {string|null} [options.signal=null] - The signal the command died of, if any.
+   * @param {Error|null} [options.error=null] - Why no exit was observed, such as a failed start.
    * @param {string[]} options.args
    * @param {string} [options.stdout]
    * @param {string} options.traceId
@@ -34,21 +37,23 @@ export default class GitErrorClassifier {
    * @param {string} options.operation
    * @returns {GitPlumbingError}
    */
-  classify({ code, stderr, timedOut = false, signal = null, args, stdout, traceId, latency, operation }) {
+  classify({ code: reportedCode, stderr, timedOut = false, signal: reportedSignal = null, error = null, args, stdout, traceId, latency, operation }) {
+    const ending = new CommandEnding({ code: reportedCode, signal: reportedSignal, timedOut, error });
+    const { code, signal } = ending;
+    const cause = ending.error === null ? {} : { originalError: ending.error };
+
     // 0. A command stopped at its deadline failed because of the deadline,
     // whatever its exit code and stderr; it is not retried.
-    if (timedOut) {
-      return new GitPlumbingError(
-        `Git command timed out (code ${code}${signal ? `, ${signal}` : ''})`,
-        operation,
-        { args, stderr, stdout, code, signal, timedOut: true, traceId, latency }
-      );
+    if (ending.timedOut) {
+      return new GitPlumbingError(`Git command ${ending.describe()}`, operation, {
+        args, stderr, stdout, code, signal, timedOut: true, traceId, latency, ...cause
+      });
     }
 
     // 1. Check custom rules first
     for (const rule of this.customRules) {
-      if (rule.test(code, stderr)) {
-        return rule.create({ code, stderr, args, stdout, traceId, latency, operation });
+      if (rule.test(code, stderr, signal)) {
+        return rule.create({ code, signal, stderr, args, stdout, traceId, latency, operation });
       }
     }
 
@@ -67,13 +72,16 @@ export default class GitErrorClassifier {
       });
     }
 
-    return new GitPlumbingError(`Git command failed with code ${code}`, operation, {
+    const failure = code === null ? ending.describe() : `failed with code ${code}`;
+    return new GitPlumbingError(`Git command ${failure}`, operation, {
       args,
       stderr,
       stdout,
       code,
+      signal,
       traceId,
-      latency
+      latency,
+      ...cause
     });
   }
 

@@ -56,7 +56,7 @@ export default class NodeShellRunner {
 
   /**
    * Resolves with the leader's exit, which does not wait for its pipes. A child
-   * that fails to start reports the error instead.
+   * that fails to start reports the error, and no code, instead.
    * @param {import('node:child_process').ChildProcess} child
    * @returns {Promise<{code: number|null, signal: string|null, error?: Error}>}
    * @private
@@ -65,7 +65,7 @@ export default class NodeShellRunner {
     return new Promise((resolve) => {
       child.once('exit', (code, signal) => resolve({ code, signal }));
       child.once('close', (code, signal) => resolve({ code, signal }));
-      child.once('error', (error) => resolve({ code: 1, signal: null, error }));
+      child.once('error', (error) => resolve({ code: null, signal: null, error }));
     });
   }
 
@@ -119,7 +119,7 @@ export default class NodeShellRunner {
     }).then(async ({ code, signal, error, timedOut }) => {
       group.complete();
       return {
-        code: timedOut && code === 0 ? 1 : (code ?? 1),
+        code: timedOut ? null : code,
         error: error ?? null,
         signal,
         stderr: await stderrPromise,
@@ -245,7 +245,7 @@ export default class NodeShellRunner {
       group.complete();
       const text = await stderrPromise;
       return {
-        code: timedOut && code === 0 ? 1 : (code ?? 1),
+        code: timedOut ? null : code,
         signal,
         stderr: error ? `${text}\n${error.message}` : text,
         timedOut,

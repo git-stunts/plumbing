@@ -1,4 +1,5 @@
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
+import CommandEnding from '../../domain/value-objects/CommandEnding.js';
 import GitPlumbingError from '../../domain/errors/GitPlumbingError.js';
 import GitObjectMissingError from '../../domain/errors/GitObjectMissingError.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
@@ -315,7 +316,7 @@ function validateMaxBytes(maxBytes, operation) {
 
 function assertSuccessfulExit(result, operation) {
   if (result.code !== 0) {
-    throw new GitProtocolError(`git cat-file exited ${result.code}: ${result.stderr}`, operation, {
+    throw new GitProtocolError(`git cat-file ${CommandEnding.ofSession(result).describe()}: ${result.stderr}`, operation, {
       result,
     });
   }

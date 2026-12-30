@@ -2,6 +2,7 @@
  * @fileoverview ExecutionOrchestrator - Domain service for command execution lifecycle
  */
 
+import CommandEnding from '../value-objects/CommandEnding.js';
 import GitErrorClassifier from './GitErrorClassifier.js';
 import GitPlumbingError from '../errors/GitPlumbingError.js';
 import isPlumbingError from '../errors/isPlumbingError.js';
@@ -43,16 +44,17 @@ export default class ExecutionOrchestrator {
         const { stdout, result } = await execute();
         const latency = performance.now() - startTime;
 
-        // A command stopped at its deadline did not finish, so its output is
-        // a prefix, whatever exit code the runner reports with it.
-        const timedOut = result.timedOut === true;
+        // A command that a deadline or a signal ended did not finish, so its
+        // output is a prefix, whatever exit code the runner reports with it.
+        const ending = new CommandEnding(result);
 
-        if (timedOut || result.code !== 0) {
+        if (!ending.succeeded) {
           const error = this.classifier.classify({
-            code: result.code,
+            code: ending.code,
             stderr: result.stderr,
-            timedOut,
-            signal: result.signal ?? null,
+            timedOut: ending.timedOut,
+            signal: ending.signal,
+            error: ending.error,
             args,
             stdout,
             traceId,

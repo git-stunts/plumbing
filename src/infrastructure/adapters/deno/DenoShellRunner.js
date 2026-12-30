@@ -46,15 +46,17 @@ export default class DenoShellRunner {
   }
 
   /**
-   * Resolves with the leader's exit, which does not wait for its pipes.
+   * Resolves with the leader's exit, which does not wait for its pipes. Deno gives
+   * a killed leader the code 128 + signal number; that is not a code of the
+   * leader, so it is `null` here (git-stunts/plumbing#115).
    * @param {Deno.ChildProcess} child
-   * @returns {Promise<{code: number, signal: string|null, error?: Error}>}
+   * @returns {Promise<{code: number|null, signal: string|null, error?: Error}>}
    * @private
    */
   static _exited(child) {
     return child.status.then(
-      (status) => ({ code: status.code, signal: status.signal ?? null }),
-      (error) => ({ code: 1, signal: null, error })
+      ({ code, signal }) => ({ code: signal ? null : code, signal: signal ?? null }),
+      (error) => ({ code: null, signal: null, error })
     );
   }
 
@@ -131,7 +133,7 @@ export default class DenoShellRunner {
         }
       }
       return {
-        code: code === 0 && (processError !== null || timedOut) ? 1 : code,
+        code: timedOut ? null : code,
         error: processError,
         signal,
         stderr: await stderrPromise,
@@ -210,7 +212,7 @@ export default class DenoShellRunner {
         await inputWritten;
       }
       return {
-        code: timedOut && code === 0 ? 1 : code,
+        code: timedOut ? null : code,
         ...(error === undefined ? {} : { error }),
         signal,
         stderr: await stderrPromise,

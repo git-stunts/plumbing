@@ -1,5 +1,6 @@
 import isPlumbingError from '../../domain/errors/isPlumbingError.js';
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
+import CommandEnding from '../../domain/value-objects/CommandEnding.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
 import ByteReader from '../ByteReader.js';
 
@@ -134,7 +135,7 @@ export default class GitMktreeSession {
         const result = await this._session.finished;
         if (result.code !== 0) {
           throw new GitProtocolError(
-            `git mktree exited ${result.code}: ${result.stderr}`,
+            `git mktree ${CommandEnding.ofSession(result).describe()}: ${result.stderr}`,
             'GitMktreeSession.close',
             { result }
           );

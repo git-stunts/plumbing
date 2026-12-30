@@ -130,7 +130,7 @@ describe('ExecutionOrchestrator and the retry budget', () => {
       const { stdout, error, starts } = await run([[takes, { ...OK, timedOut: true }]]);
 
       expect(stdout).toBeUndefined();
-      expect(error.message).toBe('Git command timed out (code 0)');
+      expect(error.message).toBe('Git command timed out');
       expect(error.details).toMatchObject({ timedOut: true, stdout: 'output 1\n' });
       expect(starts).toEqual([0]);
     });
@@ -246,7 +246,7 @@ describe('ExecutionOrchestrator after a deadline', () => {
       );
 
     expect(error.message).toMatch(/timed out/u);
-    expect(error.details).toMatchObject({ timedOut: true, code: 137, signal: 'SIGKILL' });
+    expect(error.details).toMatchObject({ timedOut: true, code: null, signal: 'SIGKILL' });
   });
 });
 
