@@ -42,6 +42,8 @@ The `exitPromise` must resolve to:
 }
 ```
 
+`timedOut` outranks `code`. When a runner reports `timedOut: true`, `execute()` rejects with its timeout error (`Git command timed out (code …)`, `details.timedOut: true`) and does not retry, even if `code` is 0: a command stopped at its deadline did not finish, so its output may be only a prefix, and `execute()` keeps it in `details.stdout` instead of returning it (git-stunts/plumbing#98). Report a nonzero `code` with a timeout all the same, for callers of `executeStream()` that check `code` alone.
+
 A process is complete when it has exited **and** both of its output pipes have
 ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential
 helpers), and a helper that outlives git keeps the pipe open, so exit alone is

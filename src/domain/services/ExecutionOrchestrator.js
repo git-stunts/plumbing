@@ -47,11 +47,15 @@ export default class ExecutionOrchestrator {
         // 2. Check for total operation timeout after execute() completes
         this._checkTotalTimeout(operationStartTime, retryPolicy.totalTimeout, args, traceId);
 
-        if (result.code !== 0) {
+        // A command stopped at its deadline did not finish, so its output is
+        // a prefix, whatever exit code the runner reports with it.
+        const timedOut = result.timedOut === true;
+
+        if (timedOut || result.code !== 0) {
           const error = this.classifier.classify({
             code: result.code,
             stderr: result.stderr,
-            timedOut: result.timedOut === true,
+            timedOut,
             signal: result.signal ?? null,
             args,
             stdout,
