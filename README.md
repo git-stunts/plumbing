@@ -154,6 +154,8 @@ holds either, and a `GitCommit` or `GitTree` naming ids of both formats is a
 `ValidationError`:
 
 ```javascript
+import { GitSha, GitTree } from '@git-stunts/plumbing';
+
 const sha = GitSha.from(commitId);
 sha.format; // 'sha1' or 'sha256'
 GitSha.emptyTree('sha256'); // 6ef19b41…decc5321

@@ -25,6 +25,10 @@ for await (const chunk of stream) {
 }
 
 const result = await stream.finished;
+if (result.timedOut) {
+  // The deadline stopped git, so the chunks above are only part of the output
+  throw new Error('git was stopped at its deadline');
+}
 console.log(`Exit code: ${result.code}`);
 ```
 

@@ -93,7 +93,7 @@ The built-in runners keep to these rules:
 If you need to execute Git commands on a remote server via SSH, you can implement a custom runner:
 
 ```javascript
-import { ShellRunnerFactory } from '@git-stunts/plumbing';
+import GitPlumbing, { ShellRunnerFactory } from '@git-stunts/plumbing';
 import { Client } from 'ssh2'; // Hypothetical SSH library
 
 class SshRunner {
