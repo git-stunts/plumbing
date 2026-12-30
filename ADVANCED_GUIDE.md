@@ -140,20 +140,45 @@ must keep its own preflight rather than treating `noDeref` as a type check.
 Lock contention (`index.lock`) is a common failure mode in concurrent Git operations. `plumbing` includes an `ExecutionOrchestrator` that handles retries with exponential backoff.
 
 ```javascript
-import { CommandRetryPolicy } from '@git-stunts/plumbing';
+import GitPlumbing, { CommandRetryPolicy } from '@git-stunts/plumbing';
 
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
 const customPolicy = new CommandRetryPolicy({
-  maxRetries: 5,
-  baseDelayMs: 100,
-  maxDelayMs: 2000,
-  totalTimeoutMs: 10000,
+  maxAttempts: 5, // the first attempt included
+  initialDelayMs: 100,
+  backoffFactor: 2,
+  totalTimeout: 10000, // the retry budget, in milliseconds
 });
 
-await git.execute({
+await plumbing.execute({
   args: ['update-ref', 'refs/heads/main', newSha],
   retryPolicy: customPolicy,
 });
 ```
+
+### The retry budget
+
+`totalTimeout` (default 30,000 ms, counted from the start of the call) limits when another attempt may **start**. It never changes the outcome of an attempt that has ended:
+
+- A command that succeeds after the budget returns its output. It ran once and took effect, so reporting a failure would invite the caller to run it again.
+- A command that fails after the budget rejects with its own classified error, such as `GitRepositoryLockedError`.
+- No retry starts at or after the cutoff, whether the last attempt ended there, the backoff would reach it, or the backoff timer woke late. The call then rejects with the last attempt's error.
+- `totalTimeout: 0` disables the budget; `maxAttempts` still applies.
+
+The budget does not stop a running process. The `timeout` option of `execute()` does: it is the deadline of each attempt's process (default 120,000 ms), every attempt gets all of it, and an attempt it stops rejects with a timeout error and is not retried. Changing one does not change the other, so a long command needs a longer `timeout`, not a longer `totalTimeout`:
+
+```javascript
+import GitPlumbing from '@git-stunts/plumbing';
+
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+
+await plumbing.execute({
+  args: ['repack', '--geometric=2', '-d'],
+  timeout: 1800000, // each attempt may run for 30 minutes
+});
+```
+
+Up to 4.0.0-rc.1, a command that ended after the budget rejected with `Total operation timeout exceeded after …ms`, even when git had succeeded. That error no longer exists (git-stunts/plumbing#104).
 
 ## 5. Telemetry & Observability
 

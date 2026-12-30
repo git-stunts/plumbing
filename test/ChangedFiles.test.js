@@ -436,6 +436,40 @@ describe('changed files with no host configuration', () => {
       expect(invoked).toBe(false);
     });
 
+    // Oracle: git-stunts/plumbing#103. One rule for every one-shot deadline:
+    // the longest delay a JavaScript timer can wait is accepted, the next is not.
+    it('accepts the longest deadline a timer can wait and refuses the next integer before running git', async () => {
+      const { base, head } = await richPair(git);
+      const longest = 2147483647;
+      const ports = ShellRunnerFactory.createPorts();
+      let runs = 0;
+      const timeouts = [];
+      const recording = new GitPlumbing({
+        cwd: repoPath,
+        runner: async (options) => {
+          runs += 1;
+          return await ports.runner(options);
+        },
+        sessionRunner: Object.assign(
+          async (options) => {
+            timeouts.push(options.timeout);
+            return await ports.sessionRunner(options);
+          },
+          { capabilities: ports.sessionRunner.capabilities }
+        ),
+      });
+
+      const error = await recording.changedFiles({ base, head, timeout: longest + 1 }).catch((caught) => caught);
+
+      expect(error).toBeInstanceOf(InvalidArgumentError);
+      expect(error.message).toBe('timeout must be at most 2147483647');
+      expect(error.details).toEqual({ timeout: longest + 1 });
+      expect(runs).toBe(0);
+
+      await recording.changedFiles({ base, head, timeout: longest });
+      expect(timeouts).toEqual([longest]);
+    });
+
     it('refuses output beyond its byte limit', async () => {
       const { base, head } = await richPair(git);
 

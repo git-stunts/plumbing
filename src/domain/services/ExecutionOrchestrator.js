@@ -8,7 +8,9 @@ import isPlumbingError from '../errors/isPlumbingError.js';
 
 /**
  * ExecutionOrchestrator manages the retry and failure detection logic for Git commands.
- * Implements a "Total Operation Timeout" to prevent infinite retry loops.
+ * The policy's `totalTimeout` is a retry budget: it decides only whether another
+ * attempt may start. An attempt that ended keeps its outcome, however late it
+ * ended (git-stunts/plumbing#104).
  */
 export default class ExecutionOrchestrator {
   /**
@@ -37,21 +39,19 @@ export default class ExecutionOrchestrator {
       const startTime = performance.now();
       attempt++;
 
-      // 1. Check for total operation timeout before starting attempt
-      this._checkTotalTimeout(operationStartTime, retryPolicy.totalTimeout, args, traceId);
-
       try {
         const { stdout, result } = await execute();
         const latency = performance.now() - startTime;
 
-        // 2. Check for total operation timeout after execute() completes
-        this._checkTotalTimeout(operationStartTime, retryPolicy.totalTimeout, args, traceId);
+        // A command stopped at its deadline did not finish, so its output is
+        // a prefix, whatever exit code the runner reports with it.
+        const timedOut = result.timedOut === true;
 
-        if (result.code !== 0) {
+        if (timedOut || result.code !== 0) {
           const error = this.classifier.classify({
             code: result.code,
             stderr: result.stderr,
-            timedOut: result.timedOut === true,
+            timedOut,
             signal: result.signal ?? null,
             args,
             stdout,
@@ -62,13 +62,17 @@ export default class ExecutionOrchestrator {
 
           if (this.classifier.isRetryable(error) && attempt < retryPolicy.maxAttempts) {
             const backoff = retryPolicy.getDelay(attempt);
-            
-            // Re-check if we have time for backoff + next attempt
-            if (retryPolicy.totalTimeout && (performance.now() - operationStartTime + backoff) > retryPolicy.totalTimeout) {
-              throw error; // Not enough time left for backoff
+
+            if (this._reachesCutoff(operationStartTime, retryPolicy.totalTimeout, backoff)) {
+              throw error; // The backoff alone would use up the budget
             }
 
             await new Promise(resolve => setTimeout(resolve, backoff));
+
+            // The timer can wake later than asked
+            if (this._reachesCutoff(operationStartTime, retryPolicy.totalTimeout)) {
+              throw error;
+            }
             continue;
           }
 
@@ -98,19 +102,12 @@ export default class ExecutionOrchestrator {
   }
 
   /**
-   * Helper to verify if total operation timeout has been exceeded.
+   * Whether an attempt that starts after `delay` would start at or beyond the
+   * end of the retry budget. A `totalTimeout` of 0 disables the budget.
    * @private
    */
-  _checkTotalTimeout(startTime, totalTimeout, args, traceId) {
-    if (!totalTimeout) {return;}
-    
-    const elapsedTotal = performance.now() - startTime;
-    if (elapsedTotal > totalTimeout) {
-      throw new GitPlumbingError(
-        `Total operation timeout exceeded after ${Math.round(elapsedTotal)}ms`, 
-        'ExecutionOrchestrator.orchestrate',
-        { args, traceId, elapsedTotal, totalTimeout }
-      );
-    }
+  _reachesCutoff(startTime, totalTimeout, delay = 0) {
+    if (!totalTimeout) {return false;}
+    return performance.now() - startTime + delay >= totalTimeout;
   }
 }

@@ -20,7 +20,7 @@ The `options` object contains:
 - `args`: An array of string arguments.
 - `cwd`: The working directory for the process.
 - `input`: Optional `string` or `Uint8Array` to be piped to `stdin`.
-- `timeout`: Maximum execution time in milliseconds.
+- `timeout`: Maximum execution time in milliseconds: the caller's `timeout` option of `execute()` or `executeStream()`, or 120,000. It is always an integer from 1 to 2,147,483,647. Each retry is a new `run()` call with the same value.
 - `env`: An object containing environment variable overrides.
 
 #### `RunnerResult`
@@ -41,6 +41,8 @@ The `exitPromise` must resolve to:
   groupSignalError?: Error;      // Set when a signal to the process group was refused
 }
 ```
+
+`timedOut` outranks `code`. Only the boolean `true` counts: any other value, such as `1` or `'yes'`, is read as no timeout. When a runner reports `timedOut: true`, `execute()` rejects with its timeout error (`Git command timed out (code …)`, `details.timedOut: true`) and does not retry, even if `code` is 0: a command stopped at its deadline did not finish, so its output may be only a prefix, and `execute()` keeps it in `details.stdout` instead of returning it (git-stunts/plumbing#98). Report a nonzero `code` with a timeout all the same, for callers of `executeStream()` that check `code` alone.
 
 A process is complete when it has exited **and** both of its output pipes have
 ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential

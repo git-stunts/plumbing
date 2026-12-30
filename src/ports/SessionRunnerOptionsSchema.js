@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DEFAULT_MAX_STDERR_SIZE } from './RunnerOptionsSchema.js';
+import { DEFAULT_MAX_STDERR_SIZE, MAX_COMMAND_TIMEOUT } from './RunnerOptionsSchema.js';
 
 /**
  * Zod schema for opening a long-lived command session.
@@ -13,7 +13,7 @@ export const SessionRunnerOptionsSchema = z.object({
   cwd: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
   maxStderrBytes: z.number().int().positive().default(DEFAULT_MAX_STDERR_SIZE),
-  timeout: z.number().int().positive().max(2_147_483_647).optional(),
+  timeout: z.number().int().positive().max(MAX_COMMAND_TIMEOUT).optional(),
   /**
    * Runs the session with no user configuration (`EnvironmentPolicy.isolate`).
    * Plumbing sets it for its own sessions only; a runner that honours it

@@ -135,7 +135,7 @@ dropped: a git that says rename detection was skipped fails with
 `path` is the path decoded as UTF-8; `pathBytes` (and `previousPathBytes`) hold
 the exact bytes git named, as a fresh copy on every read. The output is bounded
 by `maxBytes` (default 10 MiB; past it, `OUTPUT_LIMIT_EXCEEDED`) and git's
-process by `timeout` (default 120 s). It needs git 2.41 or later
+process by `timeout` (default 120 s, at most 2,147,483,647 ms). It needs git 2.41 or later
 (`--attr-source`) and a session runner that declares the `isolation`
 capability; anything else is an `UnsupportedCapabilityError`. It answers in
 SHA-1 and SHA-256 repositories alike (see
