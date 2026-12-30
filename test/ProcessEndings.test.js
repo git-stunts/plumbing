@@ -10,7 +10,7 @@ import ShellRunnerFactory from '../src/infrastructure/factories/ShellRunnerFacto
 // "no", so `details.code` is a number only when the process itself exited with
 // it. A stand-in program ends in the way the case needs.
 const ARGS = ['symbolic-ref', '--quiet', 'HEAD'];
-const LOCK = 'fatal: Unable to create index.lock';
+const LOCK = "fatal: Unable to create '/repo/.git/index.lock': File exists.";
 
 /** A plumbing that runs the stand-in instead of git, and counts the attempts. */
 function standIn(ending) {

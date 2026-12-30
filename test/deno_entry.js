@@ -34,6 +34,7 @@ import './ProcessGroupDeadline.test.js';
 import './DeadlineTruncation.test.js';
 import './ExecuteDeadline.test.js';
 import './ProcessEndings.test.js';
+import './LockFailures.test.js';
 import './StderrCompleteness.test.js';
 import './StreamCompletion.test.js';
 import './Streaming.test.js';

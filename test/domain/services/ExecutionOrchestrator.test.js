@@ -22,7 +22,7 @@ describe('ExecutionOrchestrator', () => {
       attempts++;
       return { 
         stdout: '', 
-        result: { code: 128, stderr: 'index.lock' } 
+        result: { code: 128, stderr: "fatal: Unable to create '/repo/.git/index.lock': File exists." } 
       };
     };
 
@@ -55,7 +55,7 @@ describe('ExecutionOrchestrator and the retry budget', () => {
   // Medium: controlled time. Each attempt takes the milliseconds it is given,
   // and each backoff timer wakes when the test says so.
   const BUDGET = 200;
-  const LOCKED = { code: 128, stderr: 'index.lock' };
+  const LOCKED = { code: 128, stderr: "fatal: Unable to create '/repo/.git/index.lock': File exists." };
   const FAILED = { code: 1, stderr: 'fatal: no' };
   const OK = { code: 0, stderr: '' };
   const BOUNDARY = [

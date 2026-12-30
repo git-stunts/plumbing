@@ -67,7 +67,7 @@ describe('the timeout option of execute() and executeStream()', () => {
   const DEFAULT_TIMEOUT = 120000;
   // The longest delay a JavaScript timer can wait; Node fires a longer one after 1 ms.
   const LONGEST_TIMEOUT = 2147483647;
-  const LOCKED = { code: 128, stderr: 'index.lock' };
+  const LOCKED = { code: 128, stderr: "fatal: Unable to create '/repo/.git/index.lock': File exists." };
   const OK = { code: 0 };
 
   /** A plumbing whose runner records each deadline and answers in order, repeating the last answer. */
