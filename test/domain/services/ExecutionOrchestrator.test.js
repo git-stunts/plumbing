@@ -167,6 +167,25 @@ describe('ExecutionOrchestrator and the retry budget', () => {
     expect(clock.delays).toEqual([0]);
   });
 
+  it('counts the budget from the start of the call, not of the last attempt', async () => {
+    // Attempt 2 ends at 200 but ran for only 80 of the 200 ms itself.
+    const { error, starts } = await run([[120, LOCKED], [80, LOCKED], [0, OK]]);
+
+    expect(error).toBeInstanceOf(GitRepositoryLockedError);
+    expect(starts).toEqual([0, 120]);
+    expect(clock.delays).toEqual([0]);
+  });
+
+  it('counts a late wake from the start of the call, not of the last attempt', async () => {
+    // Attempt 2 starts at 60; its 100 ms backoff would end at 160 but wakes at 200.
+    clock.timerLateness = 40;
+    const { error, starts } = await run([[20, LOCKED], [0, LOCKED], [0, OK]]);
+
+    expect(error).toBeInstanceOf(GitRepositoryLockedError);
+    expect(starts).toEqual([0, 60]);
+    expect(clock.now).toBe(BUDGET);
+  });
+
   it('starts no retry when the backoff timer wakes at or after the cutoff', async () => {
     for (const elapsed of [BUDGET, BUDGET + 1]) {
       clock.timerLateness = elapsed;
