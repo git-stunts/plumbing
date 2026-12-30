@@ -11,7 +11,11 @@ Unlike many Git libraries that offer a "buffered vs. streaming" choice, `plumbin
 The `executeStream` method returns a `GitStream` wrapper that implements the `AsyncIterable` protocol.
 
 ```javascript
-const stream = await git.executeStream({
+import GitPlumbing from '@git-stunts/plumbing';
+
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+
+const stream = await plumbing.executeStream({
   args: ['cat-file', '-p', largeSha],
 });
 
@@ -49,7 +53,7 @@ async function myCustomSSHRunner(options) {
 Use the `ShellRunnerFactory` to register your adapter:
 
 ```javascript
-import { ShellRunnerFactory } from '@git-stunts/plumbing';
+import GitPlumbing, { ShellRunnerFactory } from '@git-stunts/plumbing';
 
 ShellRunnerFactory.register('ssh-cloud', MyCustomSSHRunner);
 
@@ -65,7 +69,7 @@ Use typed protocol sessions when repeated object operations would otherwise
 spawn one Git process per request:
 
 ```javascript
-const objects = await git.openCatFileSession();
+const objects = await plumbing.openCatFileSession();
 try {
   const metadata = await objects.infoMany(oids);
   const values = await objects.readMany(oids, { maxBytes: 4 * 1024 * 1024 });
@@ -95,8 +99,8 @@ The session batch surfaces pipeline requests before consuming their ordered
 responses:
 
 ```javascript
-const blobs = await git.openFastImportSession();
-const trees = await git.openMktreeSession();
+const blobs = await plumbing.openFastImportSession();
+const trees = await plumbing.openMktreeSession();
 try {
   const blobOids = await blobs.writeBlobs(payloads, {
     maxBytes: 32 * 1024 * 1024,
@@ -187,7 +191,7 @@ Every command executed through `GitPlumbing` carries a `traceId`. You can use th
 ```javascript
 const traceId = `request-${Date.now()}`;
 
-await git.execute({
+await plumbing.execute({
   args: ['rev-parse', 'HEAD'],
   traceId,
 });

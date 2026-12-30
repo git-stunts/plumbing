@@ -47,12 +47,14 @@ Modern Git plumbing requires asynchronous initialization to safely validate the 
 import GitPlumbing from '@git-stunts/plumbing';
 
 // Safely open a repository (Async factory)
-const git = await GitPlumbing.createRepository({ cwd: './my-assets' });
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-assets' });
 
 // Execute a command with full telemetry and OOM protection
-const status = await git.execute({ args: ['rev-parse', '--is-inside-work-tree'] });
+const status = await plumbing.execute({ args: ['rev-parse', '--is-inside-work-tree'] });
 console.log(`Ready: ${status}`);
 ```
+
+`createDefault()` gives the plumbing instance, which runs git commands and opens sessions. `createRepository()` gives a repository service for blobs, trees, commits and refs, as in the next example; it has no `execute()`.
 
 ### Atomic Commit Flow
 
