@@ -42,7 +42,7 @@ The `exitPromise` must resolve to:
 }
 ```
 
-`timedOut` outranks `code`. Only the boolean `true` counts: any other value, such as `1` or `'yes'`, is read as no timeout. When a runner reports `timedOut: true`, `execute()` rejects with its timeout error (`Git command timed out (code …)`, `details.timedOut: true`) and does not retry, even if `code` is 0: a command stopped at its deadline did not finish, so its output may be only a prefix, and `execute()` keeps it in `details.stdout` instead of returning it (git-stunts/plumbing#98). Report a nonzero `code` with a timeout all the same, for callers of `executeStream()` that check `code` alone.
+`timedOut` outranks `code`. Only the boolean `true` counts: any other value, such as `1` or `'yes'`, is read as no timeout. When a runner reports `timedOut: true`, `execute()` rejects with its timeout error (`Git command timed out (code …)`, `details.timedOut: true`) and does not retry, even if `code` is 0: a command stopped at its deadline did not finish, so its output may be only a prefix, and `execute()` keeps it in `details.stdout` instead of returning it (git-stunts/plumbing#98). `executeWithStatus()` rejects with the same error instead of returning a status (git-stunts/plumbing#105). Report a nonzero `code` with a timeout all the same, for callers of `executeStream()` that check `code` alone.
 
 A process is complete when it has exited **and** both of its output pipes have
 ended. Git starts helpers of its own (remote helpers, hooks, pagers, credential
@@ -93,7 +93,7 @@ The built-in runners keep to these rules:
 If you need to execute Git commands on a remote server via SSH, you can implement a custom runner:
 
 ```javascript
-import { ShellRunnerFactory } from '@git-stunts/plumbing';
+import GitPlumbing, { ShellRunnerFactory } from '@git-stunts/plumbing';
 import { Client } from 'ssh2'; // Hypothetical SSH library
 
 class SshRunner {

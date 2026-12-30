@@ -2,7 +2,8 @@ import GitPlumbing, { CommandRetryPolicy, InvalidArgumentError } from '../index.
 import ShellRunner from '../ShellRunner.js';
 
 // Medium: injected in-memory runners, so what the runner reports is certain
-// and no process starts. The last test runs a real process.
+// and no process starts. The last test of the timeout option and of
+// executeWithStatus() runs a real process.
 const PREFIX = 'PART';
 
 /** The result of a command that wrote PREFIX and then completed as given. */
@@ -48,8 +49,9 @@ describe('execute() of a runner that reports timedOut', () => {
     });
   }
 
-  it('returns the output when the exit code is 0 and timedOut is false or absent', async () => {
-    for (const completion of [{ code: 0, timedOut: false }, { code: 0 }]) {
+  // docs/CUSTOM_RUNNERS.md: only the boolean `true` counts.
+  it('returns the output when the exit code is 0 and timedOut is anything but true', async () => {
+    for (const completion of [{ code: 0, timedOut: false }, { code: 0 }, { code: 0, timedOut: 'yes' }, { code: 0, timedOut: 1 }]) {
       const git = new GitPlumbing({ runner: async () => completedWith(completion) });
 
       expect(await git.execute({ args: ['cat-file', 'blob', 'HEAD'] })).toBe(PREFIX);
@@ -161,6 +163,65 @@ describe('the timeout option of execute() and executeStream()', () => {
     const outcome = await outcomeOf(git.execute({ args: ARGS, timeout: 1000 }));
 
     expect(outcome.stdout).toBeUndefined();
+    expect(outcome.name).toBe('GitPlumbingError');
+    expect(outcome.message).toMatch(/^Git command timed out/u);
+    expect(outcome.details.timedOut).toBe(true);
+  });
+});
+
+describe('executeWithStatus() of a command stopped at its deadline', () => {
+  // Oracle: git-stunts/plumbing#105. A status answers how a command ended. A
+  // command stopped at its deadline did not end by itself, so it has none: the
+  // call rejects as execute() does, whatever exit code the runner reports.
+  const ARGS = ['cat-file', 'blob', 'HEAD'];
+
+  for (const code of [0, 1]) {
+    it(`rejects with the timeout error when the exit code is ${code}`, async () => {
+      const git = new GitPlumbing({
+        runner: async () => completedWith({ code, signal: 'SIGKILL', stderr: 'diagnostics', timedOut: true }),
+      });
+
+      const outcome = await outcomeOf(git.executeWithStatus({ args: ARGS }));
+
+      expect(outcome.name).toBe('GitPlumbingError');
+      expect(outcome.message).toBe(`Git command timed out (code ${code}, SIGKILL)`);
+      expect(outcome.operation).toBe('GitPlumbing.executeWithStatus');
+      expect(outcome.details).toMatchObject({
+        args: ARGS,
+        timedOut: true,
+        code,
+        signal: 'SIGKILL',
+        stdout: PREFIX,
+        stderr: 'diagnostics',
+      });
+      expect(outcome.details.originalError).toBeUndefined();
+    });
+  }
+
+  it('returns the output and the status of a command that completed', async () => {
+    for (const completion of [{ code: 0 }, { code: 3 }, { code: 3, timedOut: false }, { code: 0, timedOut: 'yes' }]) {
+      const git = new GitPlumbing({ runner: async () => completedWith(completion) });
+
+      const { stdout, status } = await git.executeWithStatus({ args: ARGS });
+
+      expect({ stdout, status }).toEqual({ stdout: PREFIX, status: completion.code });
+    }
+  });
+
+  // Bounded: the stand-in never finishes, so only the deadline can end it.
+  it('rejects when a built-in runner stops a real process at its deadline', async () => {
+    const git = new GitPlumbing({
+      runner: (options) =>
+        ShellRunner.run({
+          ...options,
+          command: 'sh',
+          args: ['-c', `printf ${PREFIX}; exec sleep 100000`],
+          timeout: 1000,
+        }),
+    });
+
+    const outcome = await outcomeOf(git.executeWithStatus({ args: ARGS }));
+
     expect(outcome.name).toBe('GitPlumbingError');
     expect(outcome.message).toMatch(/^Git command timed out/u);
     expect(outcome.details.timedOut).toBe(true);

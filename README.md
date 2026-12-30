@@ -47,12 +47,14 @@ Modern Git plumbing requires asynchronous initialization to safely validate the 
 import GitPlumbing from '@git-stunts/plumbing';
 
 // Safely open a repository (Async factory)
-const git = await GitPlumbing.createRepository({ cwd: './my-assets' });
+const plumbing = await GitPlumbing.createDefault({ cwd: './my-assets' });
 
 // Execute a command with full telemetry and OOM protection
-const status = await git.execute({ args: ['rev-parse', '--is-inside-work-tree'] });
+const status = await plumbing.execute({ args: ['rev-parse', '--is-inside-work-tree'] });
 console.log(`Ready: ${status}`);
 ```
+
+`createDefault()` gives the plumbing instance, which runs git commands and opens sessions. `createRepository()` gives a repository service for blobs, trees, commits and refs, as in the next example; it has no `execute()`.
 
 ### Atomic Commit Flow
 
@@ -152,6 +154,8 @@ holds either, and a `GitCommit` or `GitTree` naming ids of both formats is a
 `ValidationError`:
 
 ```javascript
+import { GitSha, GitTree } from '@git-stunts/plumbing';
+
 const sha = GitSha.from(commitId);
 sha.format; // 'sha1' or 'sha256'
 GitSha.emptyTree('sha256'); // 6ef19b41…decc5321
@@ -364,7 +368,7 @@ try {
 }
 ```
 
-`instanceof` fails when the error came from a different installed copy of plumbing, which happens whenever an application and one of its libraries resolve plumbing to different versions: each copy has its own classes. `isPlumbingError` checks a brand instead. Every plumbing error carries it under `Symbol.for('@git-stunts/plumbing/error')`, a key every copy of plumbing in the process shares. `isPlumbingError(err)` is `true` for a plumbing error from any copy of plumbing 4.0.0 or later. Copies before 4.0.0 (3.x and 4.0.0-rc.1) set no brand, so their errors are not recognised: while such a copy can still be in the process, keep your existing fallback, such as `instanceof` or `details.code`, alongside `isPlumbingError`. With a code, `isPlumbingError` is `true` only when `err.code` is that code too; a code argument that is not a string, such as a misspelt `PlumbingErrorCode` key that reads as `undefined`, matches nothing. It never throws, whatever it is given. The brand is symbol-keyed and does not survive JSON or `structuredClone`, so an error that crossed either is a plain value and `isPlumbingError` returns `false`. A few failures still have no code or brand: some inside the bundled runners and `GitStream`, such as an output buffer limit; a working directory that does not exist, when you create an instance; and invalid options to `executeStream()`. `executeWithStatus()` wraps every failure in a `GitPlumbingError`, so its code is always `GIT_PLUMBING_ERROR`; the original error, with its own code, is in `details.originalError`.
+`instanceof` fails when the error came from a different installed copy of plumbing, which happens whenever an application and one of its libraries resolve plumbing to different versions: each copy has its own classes. `isPlumbingError` checks a brand instead. Every plumbing error carries it under `Symbol.for('@git-stunts/plumbing/error')`, a key every copy of plumbing in the process shares. `isPlumbingError(err)` is `true` for a plumbing error from any copy of plumbing 4.0.0 or later. Copies before 4.0.0 (3.x and 4.0.0-rc.1) set no brand, so their errors are not recognised: while such a copy can still be in the process, keep your existing fallback, such as `instanceof` or `details.code`, alongside `isPlumbingError`. With a code, `isPlumbingError` is `true` only when `err.code` is that code too; a code argument that is not a string, such as a misspelt `PlumbingErrorCode` key that reads as `undefined`, matches nothing. It never throws, whatever it is given. The brand is symbol-keyed and does not survive JSON or `structuredClone`, so an error that crossed either is a plain value and `isPlumbingError` returns `false`. A few failures still have no code or brand: some inside the bundled runners and `GitStream`, such as an output buffer limit; a working directory that does not exist, when you create an instance; and invalid options to `executeStream()`. `executeWithStatus()` wraps every failure in a `GitPlumbingError`, so its code is always `GIT_PLUMBING_ERROR`; the original error, with its own code, is in `details.originalError`. A command it stopped at its deadline has no original error: `details.timedOut` is `true`.
 
 | Code | Class |
 | --- | --- |

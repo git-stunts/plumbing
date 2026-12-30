@@ -1,19 +1,26 @@
 # Git Commit Lifecycle Tutorial
 
-This guide walks you through the low-level construction of a Git commit using the `@git-stunts/plumbing` high-level domain entities and services.
+This guide walks you through the low-level construction of a Git commit using the `@git-stunts/plumbing` domain entities and services. Run the examples in order: each one uses what the earlier ones made.
+
+To do all of this in one call, use `createCommitFromFiles()` on the repository service, as the [README](../README.md#atomic-commit-flow) shows.
 
 ## 🧱 1. Constructing GitBlobs
 
-The foundation of every Git repository is the blob (binary large object). Blobs store file content without filenames or metadata.
+The foundation of every Git repository is the blob (binary large object). Blobs store file content without filenames or metadata. The `GitPersistenceService` writes a blob to the Git object database and returns its id.
 
 ```javascript
-import { GitBlob } from '@git-stunts/plumbing';
+import GitPlumbing, { GitBlob, GitPersistenceService } from '@git-stunts/plumbing';
+
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+const persistence = new GitPersistenceService({ plumbing });
 
 // Create a blob from string content
 const blob = GitBlob.fromContent('Hello, Git Plumbing!');
 
 // Or from a Uint8Array
 const binaryBlob = GitBlob.fromContent(new Uint8Array([1, 2, 3]));
+
+const blobSha = await persistence.writeBlob(blob);
 ```
 
 ## 🌳 2. Building GitTrees
@@ -21,63 +28,46 @@ const binaryBlob = GitBlob.fromContent(new Uint8Array([1, 2, 3]));
 Trees map filenames to blobs (or other trees) and assign file modes.
 
 ```javascript
-import { GitTree, GitTreeEntry, GitSha } from '@git-stunts/plumbing';
+import { GitTree } from '@git-stunts/plumbing';
 
-// Define entries
-const entry = new GitTreeEntry({
-  path: 'hello.txt',
-  sha: GitSha.from('...'), // The SHA returned from persisting the blob
-  mode: '100644'
-});
+// Create the tree from its entries
+const tree = new GitTree(null, [
+  { path: 'hello.txt', sha: blobSha.toString(), mode: '100644' }
+]);
 
-// Create the tree
-const tree = new GitTree(null, [entry]);
+const treeSha = await persistence.writeTree(tree);
 ```
 
 ## 📝 3. Creating GitCommits
 
-Commits wrap trees with metadata like author, committer, and message.
+Commits wrap trees with metadata like author, committer, and message. Write one with `git commit-tree`, which reads the message from its input.
 
 ```javascript
-import { GitCommit, GitSignature, GitSha } from '@git-stunts/plumbing';
+import { GitSignature } from '@git-stunts/plumbing';
 
 const author = new GitSignature({
   name: 'James Ross',
   email: 'james@flyingrobots.dev'
 });
 
-const commit = new GitCommit({
-  sha: null,
-  treeSha: GitSha.from('...'), // The SHA returned from persisting the tree
-  parents: [], // Empty for root commit
-  author,
-  committer: author,
-  message: 'Feat: my first plumbing commit'
+const commitSha = await plumbing.execute({
+  args: ['commit-tree', treeSha.toString()], // Add '-p', <parent> for each parent
+  input: 'Feat: my first plumbing commit\n',
+  env: {
+    GIT_AUTHOR_NAME: author.name,
+    GIT_AUTHOR_EMAIL: author.email,
+    GIT_COMMITTER_NAME: author.name,
+    GIT_COMMITTER_EMAIL: author.email
+  }
 });
 ```
 
-## 💾 4. Persistence
-
-Use the `GitPersistenceService` to write these objects to the Git object database.
-
-```javascript
-import GitPlumbing, { GitPersistenceService } from '@git-stunts/plumbing';
-
-const git = GitPlumbing.createDefault();
-const persistence = new GitPersistenceService({ plumbing: git });
-
-// Save objects
-const blobSha = await persistence.writeBlob(blob);
-const treeSha = await persistence.writeTree(tree);
-const commitSha = await persistence.writeCommit(commit);
-```
-
-## 🔗 5. Updating References
+## 🔗 4. Updating References
 
 Finally, point a branch to your new commit.
 
 ```javascript
-const repo = GitPlumbing.createRepository();
+const repo = await GitPlumbing.createRepository({ cwd: '.' });
 await repo.updateRef({
   ref: 'refs/heads/main',
   newSha: commitSha

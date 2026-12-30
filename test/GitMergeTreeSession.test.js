@@ -536,6 +536,39 @@ describe('merge-tree session repository refusals', () => {
     );
   });
 
+  // Oracle: git-stunts/plumbing#105. A check stopped at its deadline did not
+  // answer, so it must not read as "not a partial clone". Each of the two
+  // checks times out alone, so neither can hide behind the other.
+  for (const check of ['extensions.partialClone', '^remote\\..*\\.promisor$']) {
+    it(`does not open when the partial-clone check of ${check} times out`, async () => {
+      const { base } = await linePairs(git);
+      const ports = ShellRunnerFactory.createPorts();
+      const stopped = [];
+      const slow = new GitPlumbing({
+        cwd: repoPath,
+        runner: async (options) => {
+          const result = await ports.runner(options);
+          if (options.args[0] !== 'config' || !options.args.includes(check)) {
+            return result;
+          }
+          stopped.push(check);
+          await result.exitPromise;
+          return {
+            ...result,
+            exitPromise: Promise.resolve({ code: 1, signal: 'SIGKILL', stderr: '', timedOut: true }),
+          };
+        },
+        sessionRunner: ports.sessionRunner,
+      });
+
+      const error = await slow.openMergeTreeSession({ attributesFrom: base }).catch((caught) => caught);
+
+      expect(error.message).toMatch(/^Git command timed out/u);
+      expect(error.details.timedOut).toBe(true);
+      expect(stopped).toEqual([check]);
+    });
+  }
+
   it('refuses a partial clone recorded in extensions.partialClone at open', async () => {
     const { base } = await linePairs(git);
     await git.execute({ args: ['config', 'core.repositoryformatversion', '1'] });

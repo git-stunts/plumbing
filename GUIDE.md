@@ -9,23 +9,23 @@ As of v3.0, `plumbing` requires asynchronous initialization. This allows the lib
 ```javascript
 import GitPlumbing from '@git-stunts/plumbing';
 
-// Recommended: High-level repository service
+// Recommended: High-level repository service (blobs, trees, commits, refs)
 const git = await GitPlumbing.createRepository({ cwd: './path/to/repo' });
 
-// Low-level: Access the raw plumbing instance
+// Low-level: Access the raw plumbing instance (execute, executeStream, sessions)
 const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
 ```
 
 ## 2. Command Execution
 
-The `execute` method is the workhorse of the library. It wraps Git commands with a robust retry policy, telemetry, and memory safety.
+The plumbing instance's `execute` method is the workhorse of the library. It wraps Git commands with a robust retry policy, telemetry, and memory safety.
 
 ```javascript
 // A simple command
 const sha = await git.revParse({ revision: 'HEAD' });
 
 // Command with stdin input
-const blobSha = await git.execute({
+const blobSha = await plumbing.execute({
   args: ['hash-object', '-w', '--stdin'],
   input: 'The content to hash'
 });
@@ -36,7 +36,7 @@ const blobSha = await git.execute({
 By default, `execute` limits the returned output to **10MB** to prevent accidental heap exhaustion. You can tune this per call:
 
 ```javascript
-const largeOutput = await git.execute({
+const largeOutput = await plumbing.execute({
   args: ['cat-file', '-p', largeBlobSha],
   maxBytes: 100 * 1024 * 1024 // Allow up to 100MB
 });
@@ -115,7 +115,7 @@ const commitSha = await git.createCommitFromFiles({
 import { isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing';
 
 try {
-  await git.execute({ args: ['rev-parse', 'HEAD'] });
+  await plumbing.execute({ args: ['rev-parse', 'HEAD'] });
 } catch (err) {
   if (isPlumbingError(err, PlumbingErrorCode.GIT_REPOSITORY_LOCKED)) {
     console.error('Another git process holds the lock; try again later.');

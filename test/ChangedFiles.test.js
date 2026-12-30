@@ -503,6 +503,42 @@ describe('changed files with no host configuration', () => {
       });
     });
 
+    // Oracle: git-stunts/plumbing#105. A `cat-file -e` stopped at its deadline
+    // did not answer, so it says nothing about whether the object exists.
+    it('reports a timeout while it looks for an object as a timeout, not as a missing object', async () => {
+      const { base, head } = await richPair(git);
+      const missing = GitSha.from('0123456789abcdef0123456789abcdef01234567');
+      const ports = ShellRunnerFactory.createPorts();
+      const probes = [];
+      const slow = new GitPlumbing({
+        cwd: repoPath,
+        runner: async (options) => {
+          const result = await ports.runner(options);
+          if (options.args[0] !== 'cat-file' || options.args[2] === `${head}`) {
+            return result;
+          }
+          probes.push(options.args[2]);
+          await result.exitPromise;
+          return {
+            ...result,
+            exitPromise: Promise.resolve({ code: 1, signal: 'SIGKILL', stderr: '', timedOut: true }),
+          };
+        },
+        sessionRunner: ports.sessionRunner,
+      });
+
+      // The commit whose attributes apply is looked for before diff-tree runs;
+      // a missing base is looked for after diff-tree fails.
+      for (const call of [{ base, head, attributesFrom: base }, { base: missing, head }]) {
+        const error = await slow.changedFiles(call).catch((caught) => caught);
+
+        expect(error.name).toBe('GitPlumbingError');
+        expect(error.message).toMatch(/^Git command timed out/u);
+        expect(error.details.timedOut).toBe(true);
+      }
+      expect(probes).toEqual([`${base}`, `${missing}`]);
+    });
+
     it('reports another git failure with its own code, not as a missing object', async () => {
       const { head } = await richPair(git);
       const blob = GitSha.from(await writeBlob(git, 'not a tree\n'));

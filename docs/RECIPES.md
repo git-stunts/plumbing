@@ -14,14 +14,14 @@ First, turn your files into Git blobs. Use the `GitPersistenceService` or raw ex
 ```javascript
 import GitPlumbing, { GitBlob, GitSha } from '@git-stunts/plumbing';
 
-const git = GitPlumbing.createDefault();
-const repo = GitPlumbing.createRepository({ plumbing: git });
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+const repo = await GitPlumbing.createRepository({ cwd: '.' });
 
 // High-level way:
 const blobSha = await repo.writeBlob(GitBlob.fromContent('Hello, Git!'));
 
 // Low-level way:
-const shaStr = await git.execute({
+const shaStr = await plumbing.execute({
   args: ['hash-object', '-w', '--stdin'],
   input: 'Hello, Git!'
 });
@@ -32,36 +32,28 @@ const lowLevelSha = GitSha.from(shaStr.trim());
 Create a tree object that maps filenames to the blobs created in step 1.
 
 ```javascript
-import { GitTree, GitTreeEntry } from '@git-stunts/plumbing';
+import { GitTree } from '@git-stunts/plumbing';
 
-const entry = new GitTreeEntry({ 
-  path: 'hello.txt', 
-  sha: blobSha, 
-  mode: '100644' 
-});
-
-const tree = new GitTree(null, [entry]);
+const tree = new GitTree(null, [
+  { path: 'hello.txt', sha: blobSha.toString(), mode: '100644' }
+]);
 const treeSha = await repo.writeTree(tree);
 ```
 
 ### 3. Create the Commit
-Create a commit object that points to your tree.
+Create a commit object that points to your tree. The message is the command's input; add `-p <parent>` to `args` for each parent.
 
 ```javascript
-import { GitCommit, GitSignature } from '@git-stunts/plumbing';
-
-const sig = new GitSignature({ name: 'James', email: 'james@test.com' });
-
-const commit = new GitCommit({
-  sha: null,
-  treeSha,
-  parents: [], // Root commit
-  author: sig,
-  committer: sig,
-  message: 'Initial plumbing commit'
+const commitSha = await plumbing.execute({
+  args: ['commit-tree', treeSha.toString()], // No parent: a root commit
+  input: 'Initial plumbing commit\n',
+  env: {
+    GIT_AUTHOR_NAME: 'James',
+    GIT_AUTHOR_EMAIL: 'james@test.com',
+    GIT_COMMITTER_NAME: 'James',
+    GIT_COMMITTER_EMAIL: 'james@test.com'
+  }
 });
-
-const commitSha = await repo.writeCommit(commit);
 ```
 
 ### 4. Update the Reference
@@ -78,7 +70,10 @@ await repo.updateRef({ ref: 'refs/heads/main', newSha: commitSha });
 For large files, avoid buffering the entire content into memory by using the streaming API.
 
 ```javascript
-const stream = await git.executeStream({
+import GitPlumbing from '@git-stunts/plumbing';
+
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+const stream = await plumbing.executeStream({
   args: ['cat-file', '-p', 'HEAD:large-asset.bin']
 });
 
@@ -86,6 +81,11 @@ const stream = await git.executeStream({
 for await (const chunk of stream) {
   // chunk is a Uint8Array
   doSomethingWithChunk(chunk);
+}
+
+const { code, timedOut } = await stream.finished;
+if (timedOut || code !== 0) {
+  throw new Error('git did not finish, so the chunks are not the whole file');
 }
 ```
 

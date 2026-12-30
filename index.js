@@ -36,6 +36,7 @@ import CommandSanitizer from './src/domain/services/CommandSanitizer.js';
 import ShellRunnerFactory from './src/infrastructure/factories/ShellRunnerFactory.js';
 import GitRepositoryService from './src/domain/services/GitRepositoryService.js';
 import ExecutionOrchestrator from './src/domain/services/ExecutionOrchestrator.js';
+import GitErrorClassifier from './src/domain/services/GitErrorClassifier.js';
 import GitBinaryChecker from './src/domain/services/GitBinaryChecker.js';
 import GitCommandBuilder from './src/domain/services/GitCommandBuilder.js';
 import GitPersistenceService from './src/domain/services/GitPersistenceService.js';
@@ -842,23 +843,24 @@ export default class GitPlumbing {
 
   /**
    * Executes a git command and returns both stdout and exit status without throwing on non-zero exit.
+   * A command stopped at its deadline has no status of its own, so it rejects as execute() does.
    * @param {Object} options
    * @param {string[]} options.args - Array of git arguments.
    * @param {number} [options.maxBytes] - Maximum buffer size.
-   * @returns {Promise<{stdout: string, status: number}>}
+   * @returns {Promise<{stdout: string, status: number, latency: number}>}
+   * @throws {GitPlumbingError} - If the command times out (`details.timedOut`), its output passes
+   *   `maxBytes`, or the runner throws. A command that cannot start, such as a missing binary or
+   *   working directory, makes the Bun and Deno runners throw; the Node runner reports exit code 1,
+   *   so there the call resolves with empty output and status 1.
    */
   async executeWithStatus({ args, maxBytes }) {
     const startTime = performance.now();
+    let stdout;
+    let result;
     try {
       const stream = await this.executeStream({ args });
-      const stdout = await stream.collect({ maxBytes, asString: true });
-      const result = await stream.finished;
-
-      return {
-        stdout: stdout.trim(),
-        status: result.code || 0,
-        latency: performance.now() - startTime,
-      };
+      stdout = await stream.collect({ maxBytes, asString: true });
+      result = await stream.finished;
     } catch (err) {
       throw new GitPlumbingError(err.message, 'GitPlumbing.executeWithStatus', {
         args,
@@ -866,6 +868,21 @@ export default class GitPlumbing {
         latency: performance.now() - startTime,
       });
     }
+
+    const latency = performance.now() - startTime;
+    if (result.timedOut === true) {
+      throw new GitErrorClassifier().classify({
+        code: result.code,
+        stderr: result.stderr,
+        timedOut: true,
+        signal: result.signal ?? null,
+        args,
+        stdout,
+        latency,
+        operation: 'GitPlumbing.executeWithStatus',
+      });
+    }
+    return { stdout: stdout.trim(), status: result.code || 0, latency };
   }
 
   /**
