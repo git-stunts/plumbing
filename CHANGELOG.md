@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The error of `changedFiles()` for a `git diff-tree` that a signal ended has the signal in `details.signal`.
   - A custom runner that reports a number together with `timedOut: true`, a `signal` or an `error` gets the same treatment, also for 0 and for 128 with lock text in stderr. It should report `null`.
   - A custom rule of `GitErrorClassifier` receives `null` as the code of such a command, so a rule that matched 137 no longer matches. `test(code, stderr, signal)` now receives the signal, and `create()` too. Which built-in failures are retried does not change.
+- **BREAKING** **A session whose process did not exit is never a success**: when a custom session runner reported `code: 0` together with a `signal`, `changedFiles()` returned an empty or partial list as a complete one, a merge-tree batch returned its answers, and `close()` of a mktree, cat-file, update-ref or fast-import session resolved. Each one now rejects and names the signal. `finished` of a `CommandSession` has `code: null` when the runner reports a `signal` or `timedOut: true`, whatever number it reports. `terminate()` and `abort()` still resolve. The built-in runners already report `null`, so nothing changes for them (git-stunts/plumbing#116).
 
 ## [4.0.0-rc.2] - 2026-12-29
 

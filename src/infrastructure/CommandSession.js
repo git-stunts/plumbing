@@ -1,6 +1,7 @@
 import GitStream from './GitStream.js';
 import InvalidArgumentError from '../domain/errors/InvalidArgumentError.js';
 import GitPlumbingError from '../domain/errors/GitPlumbingError.js';
+import CommandEnding from '../domain/value-objects/CommandEnding.js';
 import { SessionRunnerResultSchema } from '../ports/SessionRunnerResultSchema.js';
 
 const ENCODER = new TextEncoder();
@@ -30,7 +31,9 @@ export default class CommandSession {
         if (this._terminated || result.timedOut) {
           await this.stdout.destroy();
         }
-        return result;
+        // Every reader of a session decides with `code`, so a number that the
+        // runner reports for a process that did not exit is dropped here.
+        return { ...result, code: CommandEnding.ofSession(result).code };
       },
       async (error) => {
         this._settled = true;

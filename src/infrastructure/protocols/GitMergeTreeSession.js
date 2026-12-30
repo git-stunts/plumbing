@@ -293,7 +293,7 @@ function explain(result, answered, operation) {
       code: 'MERGE_UNRELATED_HISTORIES',
     });
   }
-  if (result.code === 0 && !result.signal) {
+  if (result.code === 0) {
     return null;
   }
   const reason = result.stderr.trim() || CommandEnding.ofSession(result).describe();
