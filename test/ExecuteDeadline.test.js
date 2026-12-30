@@ -63,6 +63,8 @@ describe('the timeout option of execute() and executeStream()', () => {
   // it keeps the default, and it leaves the retry policy alone.
   const ARGS = ['repack', '--geometric=2', '-d'];
   const DEFAULT_TIMEOUT = 120000;
+  // The longest delay a JavaScript timer can wait; Node fires a longer one after 1 ms.
+  const LONGEST_TIMEOUT = 2147483647;
   const LOCKED = { code: 128, stderr: 'index.lock' };
   const OK = { code: 0 };
 
@@ -100,6 +102,19 @@ describe('the timeout option of execute() and executeStream()', () => {
         expect(error.details).toEqual({ timeout });
       }
       expect(timeouts).toEqual([]);
+    });
+
+    it(`${method}() accepts the longest deadline a timer can wait and refuses the next integer`, async () => {
+      const { git, timeouts } = recording(OK);
+
+      await git[method]({ args: ARGS, timeout: LONGEST_TIMEOUT });
+      const error = await outcomeOf(git[method]({ args: ARGS, timeout: LONGEST_TIMEOUT + 1 }));
+
+      expect(error).toBeInstanceOf(InvalidArgumentError);
+      expect(error.message).toBe('timeout must be at most 2147483647');
+      expect(error.operation).toBe(`GitPlumbing.${method}`);
+      expect(error.details).toEqual({ timeout: LONGEST_TIMEOUT + 1 });
+      expect(timeouts).toEqual([LONGEST_TIMEOUT]);
     });
   }
 

@@ -6,6 +6,7 @@ import {
   RunnerOptionsSchema,
   DEFAULT_COMMAND_TIMEOUT,
   DEFAULT_MAX_BUFFER_SIZE,
+  MAX_COMMAND_TIMEOUT,
 } from './src/ports/RunnerOptionsSchema.js';
 import { SessionRunnerOptionsSchema } from './src/ports/SessionRunnerOptionsSchema.js';
 import { SESSION_ISOLATION } from './src/ports/CommandSessionRunnerPort.js';
@@ -94,6 +95,19 @@ function commitArgument(name, value) {
 function requirePositiveInteger(name, value, operation) {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new InvalidArgumentError(`${name} must be a positive integer`, operation, { [name]: value });
+  }
+}
+
+/**
+ * Refuses a deadline that is not a positive safe integer, or is longer than a
+ * timer can wait.
+ * @param {unknown} timeout
+ * @param {string} operation
+ */
+function requireTimeout(timeout, operation) {
+  requirePositiveInteger('timeout', timeout, operation);
+  if (timeout > MAX_COMMAND_TIMEOUT) {
+    throw new InvalidArgumentError(`timeout must be at most ${MAX_COMMAND_TIMEOUT}`, operation, { timeout });
   }
 }
 
@@ -328,7 +342,7 @@ export default class GitPlumbing {
    *   milliseconds. It is separate from `retryPolicy.totalTimeout`, which decides only whether
    *   another attempt may start.
    * @returns {Promise<string>} - The trimmed stdout.
-   * @throws {InvalidArgumentError} - If `timeout` is not a positive integer; no process starts.
+   * @throws {InvalidArgumentError} - If `timeout` is not an integer from 1 to 2,147,483,647; no process starts.
    * @throws {GitPlumbingError} - If the command fails, times out or buffer is exceeded.
    */
   async execute({
@@ -340,7 +354,7 @@ export default class GitPlumbing {
     retryPolicy = CommandRetryPolicy.default(),
     timeout = DEFAULT_COMMAND_TIMEOUT,
   }) {
-    requirePositiveInteger('timeout', timeout, 'GitPlumbing.execute');
+    requireTimeout(timeout, 'GitPlumbing.execute');
     return this.orchestrator.orchestrate({
       execute: async () => {
         const stream = await this.executeStream({ args, input, env, timeout });
@@ -362,11 +376,11 @@ export default class GitPlumbing {
    * @param {Object} [options.env] - Optional environment overrides.
    * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of the process in milliseconds.
    * @returns {Promise<GitStream>} - The unified stdout stream wrapper.
-   * @throws {InvalidArgumentError} - If `timeout` is not a positive integer; no process starts.
+   * @throws {InvalidArgumentError} - If `timeout` is not an integer from 1 to 2,147,483,647; no process starts.
    * @throws {GitPlumbingError} - If command setup fails.
    */
   async executeStream({ args, input, env, timeout = DEFAULT_COMMAND_TIMEOUT }) {
-    requirePositiveInteger('timeout', timeout, 'GitPlumbing.executeStream');
+    requireTimeout(timeout, 'GitPlumbing.executeStream');
     this.sanitizer.sanitize(args);
 
     const options = RunnerOptionsSchema.parse({
@@ -661,7 +675,8 @@ export default class GitPlumbing {
    * @param {boolean} [options.renames=true] - `-M -l0`, or `--no-renames`.
    * @param {GitSha|string} [options.attributesFrom=head] - Commit whose committed .gitattributes apply.
    * @param {number} [options.maxBytes=DEFAULT_MAX_BUFFER_SIZE] - Bytes of git output retained.
-   * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of git's process.
+   * @param {number} [options.timeout=DEFAULT_COMMAND_TIMEOUT] - Deadline of git's process in
+   *   milliseconds, an integer from 1 to 2,147,483,647.
    * @returns {Promise<GitChangedFile[]>}
    */
   async changedFiles({
@@ -684,9 +699,8 @@ export default class GitPlumbing {
     if (typeof renames !== 'boolean') {
       throw new InvalidArgumentError('renames must be a boolean', CHANGED_FILES, { renames });
     }
-    for (const [name, value] of Object.entries({ maxBytes, timeout })) {
-      requirePositiveInteger(name, value, CHANGED_FILES);
-    }
+    requirePositiveInteger('maxBytes', maxBytes, CHANGED_FILES);
+    requireTimeout(timeout, CHANGED_FILES);
     this._requireIsolatedSessions(CHANGED_FILES);
     await this._requireGitVersion(CHANGED_FILES_MIN_GIT, 'changedFiles', CHANGED_FILES);
     const [objectDirectory, objectFormat] = combinedAnswer(

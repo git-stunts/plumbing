@@ -57,7 +57,7 @@ await plumbing.execute({
 
 - The deadline is **per attempt**: a retry gets the whole `timeout` again. It is separate from `retryPolicy.totalTimeout`, which decides only whether another attempt may start; see [the retry budget](./ADVANCED_GUIDE.md#the-retry-budget).
 - At the deadline plumbing stops the process. `execute` rejects with `Git command timed out (code …)` and `details.timedOut: true`, does not retry, and never returns the partial output as success. With `executeStream`, await `stream.finished` and check `timedOut`: when it is true, what you read is incomplete.
-- `timeout` must be a positive integer; anything else is an `InvalidArgumentError`, and no process starts. Keep it at or below 2,147,483,647 (about 24.8 days): JavaScript timers cannot wait longer, and Node fires a longer one after 1 ms.
+- `timeout` must be an integer from 1 to 2,147,483,647 (about 24.8 days, the longest a JavaScript timer can wait). `execute`, `executeStream` and `changedFiles` refuse any other value with an `InvalidArgumentError`, and no process starts.
 
 ## 3. Working with Entities
 
