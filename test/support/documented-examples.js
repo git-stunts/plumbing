@@ -1,4 +1,5 @@
 import * as Package from '../../index.js';
+import { GitSignatureSchema } from '../../src/domain/schemas/GitSignatureSchema.js';
 import GitStream from '../../src/infrastructure/GitStream.js';
 
 /**
@@ -7,20 +8,34 @@ import GitStream from '../../src/infrastructure/GitStream.js';
  * Nothing in the document runs. The examples are read in order, because a later
  * one uses what an earlier one imported or made. It checks that:
  *
- * - each name imported from the package is one it exports, and each exported
- *   name an example uses is imported by it or an earlier one;
- * - each class an example constructs is imported, declared or global;
+ * - each name in an import from the package itself is one it exports, and each
+ *   exported name an example uses is imported by it or by an earlier example of
+ *   the same document. So an example that needs an earlier import passes;
+ * - each class constructed with `new` is imported, declared or global;
  * - `GitPlumbing.createDefault()` and `createRepository()` are awaited, and so
- *   is any other async method whose result an example assigns;
- * - each method called on an object the examples made exists on its class;
- * - a method of GitPlumbing or GitRepositoryService is called on such an object;
- * - each option in an object literal passed first to such a method, or to a
- *   constructor the package exports, is one its first parameter destructures.
+ *   is another async method of a tracked object when its result is assigned to
+ *   a variable or destructured;
+ * - each method called on a tracked object, and each static method called on an
+ *   exported class, exists. An object is tracked when a variable is assigned,
+ *   at its declaration or later, the result of `new` on an exported class or of
+ *   a method in MADE_BY or BUILDS_ITSELF;
+ * - a method of GitPlumbing or GitRepositoryService is called on a tracked object;
+ * - each option in an object literal written as the first argument of such a
+ *   call, or of `new` on an exported class, is one that the function's first
+ *   parameter destructures. GitSignature is checked against its schema.
  *
- * It does not check argument values, options passed later or in a variable,
- * options of createDefault() and createRepository() (which take any object),
- * calls whose missing `await` leaves no assignment, property reads, or names
- * the reader must supply.
+ * It does not check:
+ *
+ * - argument values, or that a required option is present;
+ * - options passed in a variable, after the first argument, or to a function
+ *   whose first parameter is not destructured, such as createDefault(),
+ *   createRepository() and `new GitRef()`;
+ * - an async call without `await` whose result is not assigned, or is taken
+ *   apart by a pattern with defaults or nesting;
+ * - property reads, chained calls, and methods of any other object, such as the
+ *   result of writeBlob() or an entry of an array;
+ * - names the reader must supply, an exported name just before a colon,
+ *   `import * as`, and code inside template literals.
  */
 
 const PACKAGE = '@git-stunts/plumbing';
@@ -43,13 +58,28 @@ const MADE_BY = {
   openMergeTreeSession: EXPORTS.GitMergeTreeSession,
 };
 
+/** The static methods that return an instance of their own class. */
+const BUILDS_ITSELF = {
+  GitSha: ['from', 'emptyTree'],
+  GitRef: ['fromString', 'branch', 'tag', 'remote'],
+  GitBlob: ['fromContent'],
+  GitTree: ['fromData', 'empty'],
+  CommandRetryPolicy: ['default', 'none'],
+};
+
+/** Options of a constructor that reads its first parameter through a schema. */
+const SCHEMA_OPTIONS = new Map([[EXPORTS.GitSignature, Object.keys(GitSignatureSchema.shape)]]);
+
 const LEXEME = /(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1|\/\/.*|\/\*[\s\S]*?\*\//gu;
 const IMPORT = /\bimport\s+(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\}\s*)?from\s*(['"])([^'"]+)\3;?/gu;
 const DECLARED = /\b(?:class|function)\s+(\w+)/gu;
 const FACTORY = /(\bawait\s+)?(?<![\w.])GitPlumbing\.(createDefault|createRepository)\(/gu;
-const CONSTRUCTED = /(?:\b(?:const|let|var)\s+(\w+)\s*=\s*)?\bnew\s+(\w+)\(/gu;
-const CALLED = /(?:\b(?:const|let|var)\s+(\w+)\s*=\s*)?(\bawait\s+)?(?<![\w.])(\w+)\.(\w+)\(/gu;
-const USED = /(?<![\w.])(\w+)\s*[.(]/gu;
+const ASSIGNED = /(?<![\w.])(\w+)\s*=(?![=>])/gu;
+const CONSTRUCTED = /(?:(?<![\w.])(\w+)\s*=\s*)?\bnew\s+(\w+)\(/gu;
+/** The target is a name, or a destructuring pattern without defaults or nesting. */
+const CALLED =
+  /(?:(?<![\w.])(\w+|\{[^{}=]*\}|\[[^[\]=]*\])\s*=\s*)?(\bawait\s+)?(?<![\w.])(\w+)\.(\w+)\(/gu;
+const USED = /(?<![\w.])(\w+)\b(?!\s*:)/gu;
 
 const isClass = (value) => typeof value === 'function' && value.prototype !== undefined;
 
@@ -88,6 +118,9 @@ function keysAfter(code, open) {
 
 /** The options a function's first parameter destructures, or null when it does not. */
 function acceptedOptions(target, name) {
+  if (SCHEMA_OPTIONS.has(target)) {
+    return SCHEMA_OPTIONS.get(target);
+  }
   const source = blank(Function.prototype.toString.call(target));
   const at = name === undefined ? /\bconstructor\s*\(/u.exec(source) : /\(/u.exec(source);
   return at === null ? null : keysAfter(source, at.index + at[0].length - 1);
@@ -126,7 +159,10 @@ export default function checkExamples(text) {
     checkOptions(code, index + found.length - 1, EXPORTS[className], `new ${className}()`);
   };
 
-  const checkCall = ([found, name, awaited, receiver, method], index, code) => {
+  // A variable that takes another value is no longer the object it was.
+  const forget = ([, name]) => objects.delete(name);
+
+  const checkCall = ([found, target, awaited, receiver, method], index, code) => {
     const isStatic = !objects.has(receiver) && Object.hasOwn(EXPORTS, receiver);
     const owner = isStatic ? EXPORTS[receiver] : objects.get(receiver)?.prototype;
     if (owner === undefined) {
@@ -140,14 +176,15 @@ export default function checkExamples(text) {
       broken.push(`${receiver}.${method}() does not exist`);
       return;
     }
-    if (name !== undefined) {
+    if (target !== undefined) {
       const isFactory = receiver === 'GitPlumbing' && isStatic;
       if (!isFactory && !awaited && owner[method].constructor.name === 'AsyncFunction') {
         broken.push(`${receiver}.${method}() is not awaited`);
       }
-      objects.delete(name);
-      if ((isFactory || owner === GitPlumbing.prototype) && MADE_BY[method] !== undefined) {
-        objects.set(name, MADE_BY[method]);
+      if ((isFactory || owner === GitPlumbing.prototype) && Object.hasOwn(MADE_BY, method)) {
+        objects.set(target, MADE_BY[method]);
+      } else if (isStatic && BUILDS_ITSELF[receiver]?.includes(method)) {
+        objects.set(target, owner);
       }
     }
     checkOptions(code, index + found.length - 1, owner[method], `${receiver}.${method}()`, method);
@@ -171,8 +208,8 @@ export default function checkExamples(text) {
     for (const [, name] of code.matchAll(DECLARED)) {
       declared.add(name);
     }
-    for (const [found, name] of code.matchAll(USED)) {
-      if (Object.hasOwn(EXPORTS, name) && !imported.has(name) && !found.startsWith('class')) {
+    for (const [, name] of code.matchAll(USED)) {
+      if (Object.hasOwn(EXPORTS, name) && !imported.has(name)) {
         broken.push(`${name} is not imported`);
       }
     }
@@ -181,7 +218,9 @@ export default function checkExamples(text) {
         broken.push(`GitPlumbing.${factory}() is not awaited`);
       }
     }
+    // Sorting is stable, so a variable is forgotten before the same assignment tracks it again.
     const events = [
+      ...[...code.matchAll(ASSIGNED)].map((match) => [match, forget]),
       ...[...code.matchAll(CONSTRUCTED)].map((match) => [match, checkConstruction]),
       ...[...code.matchAll(CALLED)].map((match) => [match, checkCall]),
     ].sort(([a], [b]) => a.index - b.index);
