@@ -253,3 +253,119 @@ describe('a session whose process gave no exit code', () => {
     }
   });
 });
+
+// Oracle: git-stunts/plumbing#116. The process is a real one; only the 0 that
+// the session runner reports for it is invented.
+describe('a session runner that reports 0', () => {
+  const TYPED = ['openMktreeSession', 'openCatFileSession', 'openUpdateRefSession', 'openFastImportSession'];
+  const KILLED = 'kill -KILL $$';
+  const IDENTITY = {
+    GIT_AUTHOR_NAME: 'Plumbing Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Plumbing Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  let directory;
+  let base;
+  let head;
+
+  beforeEach(async () => {
+    directory = mkdtempSync(path.join(tmpdir(), 'plumbing-session-endings-'));
+    const git = await GitPlumbing.createDefault({ cwd: directory });
+    await git.execute({ args: ['init', '-q'] });
+    const blob = await git.execute({ args: ['hash-object', '-w', '--stdin'], input: 'x' });
+    const commit = async (tree, parents) => {
+      const oid = await git.execute({ args: ['mktree'], input: tree });
+      return await git.execute({ args: ['commit-tree', oid, ...parents, '-m', 'm'], env: IDENTITY });
+    };
+    base = await commit('', []);
+    head = await commit(`100644 blob ${blob}\tadded\n`, ['-p', base]);
+  });
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  /** Runs `script` with the git command as its arguments, and reports 0 however it ended. */
+  function reportingZero(script, override = {}) {
+    const { runner, sessionRunner } = ShellRunnerFactory.createPorts();
+    const invented = async (options) => {
+      const session = await sessionRunner({
+        ...options,
+        command: 'sh',
+        args: ['-c', script, 'sh', options.command, ...options.args],
+        ...override,
+      });
+      return { ...session, finished: session.finished.then((result) => ({ ...result, code: 0 })) };
+    };
+    invented.capabilities = sessionRunner.capabilities;
+    return new GitPlumbing({ cwd: directory, runner, sessionRunner: invented });
+  }
+
+  it('fails changedFiles() when a signal ended the process', async () => {
+    // Before and after git gave its whole answer.
+    for (const script of [KILLED, `"$@"; ${KILLED}`]) {
+      const error = await rejectionOf(reportingZero(script).changedFiles({ base, head }));
+
+      expect(error.message).toBe('git diff-tree failed: was killed by SIGKILL');
+      expect(error.details).toMatchObject({ code: 'GIT_DIFF_TREE_FAILED', exitCode: null, signal: 'SIGKILL' });
+    }
+  });
+
+  for (const open of TYPED) {
+    it(`fails close() after ${open}() when a signal ended the process`, async () => {
+      const session = await reportingZero(`cat >/dev/null; ${KILLED}`)[open]();
+
+      const error = await rejectionOf(session.close());
+
+      expect(error.name).toBe('GitProtocolError');
+      expect(error.message).toContain('was killed by SIGKILL');
+      expect(error.details.result).toMatchObject({ code: null, signal: 'SIGKILL' });
+    });
+
+    it(`fails close() after ${open}() when the deadline ended the process`, async () => {
+      const session = await reportingZero('exec sleep 100000', { timeout: 500 })[open]();
+
+      const error = await rejectionOf(session.close());
+
+      expect(error.message).toContain('timed out (SIGKILL)');
+      expect(error.details.result).toMatchObject({ code: null, timedOut: true });
+    });
+  }
+
+  it('fails a merge-tree batch when a signal ended the process', async () => {
+    // Without an answer, and after git answered every merge.
+    for (const [script, index] of [
+      [`cat >/dev/null; ${KILLED}`, 0],
+      [`"$@"; ${KILLED}`, 1],
+    ]) {
+      const session = await reportingZero(script).openMergeTreeSession({ attributesFrom: base });
+
+      const error = await rejectionOf(session.merge({ ours: base, theirs: head }));
+
+      expect(error.message).toBe('git merge-tree failed: was killed by SIGKILL');
+      expect(error.details).toMatchObject({ code: 'MERGE_TREE_FAILED', index, exitCode: null, signal: 'SIGKILL' });
+      await session.close();
+    }
+  });
+
+  it('succeeds when the process exited, with a null signal', async () => {
+    const git = reportingZero('"$@"');
+
+    expect((await git.changedFiles({ base, head })).length).toBe(1);
+    for (const open of TYPED) {
+      await (await git[open]()).close();
+    }
+    const merging = await git.openMergeTreeSession({ attributesFrom: base });
+    expect((await merging.merge({ ours: base, theirs: head })).kind).toBe('clean');
+    await merging.close();
+  });
+
+  it('does not fail a session that its caller ends', async () => {
+    const git = reportingZero('exec "$@"');
+
+    for (const open of ['openMktreeSession', 'openCatFileSession', 'openUpdateRefSession']) {
+      await (await git[open]()).terminate();
+    }
+    await (await git.openFastImportSession()).abort();
+  });
+});
