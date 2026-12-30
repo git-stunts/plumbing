@@ -49,8 +49,9 @@ describe('execute() of a runner that reports timedOut', () => {
     });
   }
 
-  it('returns the output when the exit code is 0 and timedOut is false or absent', async () => {
-    for (const completion of [{ code: 0, timedOut: false }, { code: 0 }]) {
+  // docs/CUSTOM_RUNNERS.md: only the boolean `true` counts.
+  it('returns the output when the exit code is 0 and timedOut is anything but true', async () => {
+    for (const completion of [{ code: 0, timedOut: false }, { code: 0 }, { code: 0, timedOut: 'yes' }, { code: 0, timedOut: 1 }]) {
       const git = new GitPlumbing({ runner: async () => completedWith(completion) });
 
       expect(await git.execute({ args: ['cat-file', 'blob', 'HEAD'] })).toBe(PREFIX);
@@ -198,7 +199,7 @@ describe('executeWithStatus() of a command stopped at its deadline', () => {
   }
 
   it('returns the output and the status of a command that completed', async () => {
-    for (const completion of [{ code: 0 }, { code: 3 }, { code: 3, timedOut: false }]) {
+    for (const completion of [{ code: 0 }, { code: 3 }, { code: 3, timedOut: false }, { code: 0, timedOut: 'yes' }]) {
       const git = new GitPlumbing({ runner: async () => completedWith(completion) });
 
       const { stdout, status } = await git.executeWithStatus({ args: ARGS });
