@@ -825,6 +825,7 @@ export default class GitPlumbing {
         args,
         stderr,
         exitCode: result.code,
+        signal: result.signal ?? null,
       });
     }
     if (/rename detection was skipped|diff\.renameLimit/u.test(stderr)) {
@@ -865,6 +866,7 @@ export default class GitPlumbing {
     } catch (err) {
       throw new GitPlumbingError(err.message, 'GitPlumbing.executeWithStatus', {
         args,
+        code: null,
         originalError: err,
         latency: performance.now() - startTime,
       });

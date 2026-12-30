@@ -572,7 +572,7 @@ describe('changed files with no host configuration', () => {
       const error = await killed.changedFiles({ base, head }).catch((caught) => caught);
 
       expect(error.message).toBe('git diff-tree failed: was killed by SIGKILL');
-      expect(error.details).toMatchObject({ code: 'GIT_DIFF_TREE_FAILED', exitCode: null });
+      expect(error.details).toMatchObject({ code: 'GIT_DIFF_TREE_FAILED', exitCode: null, signal: 'SIGKILL' });
     });
 
     it('reports another git failure with its own code, not as a missing object', async () => {

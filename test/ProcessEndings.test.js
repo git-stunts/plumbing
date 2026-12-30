@@ -85,7 +85,7 @@ for (const method of ['execute', 'executeWithStatus']) {
       expect(error.name).toBe('GitPlumbingError');
       expect(error.message).toContain('no-such-program-115');
       expect(error.message).not.toMatch(/code \d/u);
-      expect(typeof error.details.code).not.toBe('number');
+      expect(error.details.code).toBeNull();
       expect(error.details.originalError).toBeInstanceOf(Error);
       expect(attempts.length).toBe(1);
     });
@@ -157,17 +157,9 @@ describe('a command whose working directory is gone', () => {
     for (const method of ['execute', 'executeWithStatus']) {
       const error = await rejectionOf(git[method]({ args: ARGS }));
 
-      expect(typeof error.details.code).not.toBe('number');
+      expect(error.details.code).toBeNull();
       expect(error.details.originalError).toBeInstanceOf(Error);
     }
-  });
-});
-
-describe('execute() of a process that did not start', () => {
-  it('reports the code as null on every runtime', async () => {
-    const { git } = standIn({ command: 'no-such-program-115', args: [] });
-
-    expect((await rejectionOf(git.execute({ args: ARGS }))).details.code).toBeNull();
   });
 });
 
