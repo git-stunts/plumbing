@@ -848,7 +848,10 @@ export default class GitPlumbing {
    * @param {string[]} options.args - Array of git arguments.
    * @param {number} [options.maxBytes] - Maximum buffer size.
    * @returns {Promise<{stdout: string, status: number, latency: number}>}
-   * @throws {GitPlumbingError} - If the command times out (`details.timedOut`) or cannot run.
+   * @throws {GitPlumbingError} - If the command times out (`details.timedOut`), its output passes
+   *   `maxBytes`, or the runner throws. A command that cannot start, such as a missing binary or
+   *   working directory, makes the Bun and Deno runners throw; the Node runner reports exit code 1,
+   *   so there the call resolves with empty output and status 1.
    */
   async executeWithStatus({ args, maxBytes }) {
     const startTime = performance.now();
