@@ -47,6 +47,8 @@ const largeOutput = await git.execute({
 Each git process has **120 seconds** to finish. Pass `timeout`, in milliseconds, to `execute` or `executeStream` on the plumbing instance to give one call a shorter or longer deadline:
 
 ```javascript
+import GitPlumbing from '@git-stunts/plumbing';
+
 const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
 
 await plumbing.execute({

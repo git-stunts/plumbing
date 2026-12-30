@@ -140,8 +140,9 @@ must keep its own preflight rather than treating `noDeref` as a type check.
 Lock contention (`index.lock`) is a common failure mode in concurrent Git operations. `plumbing` includes an `ExecutionOrchestrator` that handles retries with exponential backoff.
 
 ```javascript
-import { CommandRetryPolicy } from '@git-stunts/plumbing';
+import GitPlumbing, { CommandRetryPolicy } from '@git-stunts/plumbing';
 
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
 const customPolicy = new CommandRetryPolicy({
   maxAttempts: 5, // the first attempt included
   initialDelayMs: 100,
@@ -149,7 +150,7 @@ const customPolicy = new CommandRetryPolicy({
   totalTimeout: 10000, // the retry budget, in milliseconds
 });
 
-await git.execute({
+await plumbing.execute({
   args: ['update-ref', 'refs/heads/main', newSha],
   retryPolicy: customPolicy,
 });
@@ -167,7 +168,11 @@ await git.execute({
 The budget does not stop a running process. The `timeout` option of `execute()` does: it is the deadline of each attempt's process (default 120,000 ms), every attempt gets all of it, and an attempt it stops rejects with a timeout error and is not retried. Changing one does not change the other, so a long command needs a longer `timeout`, not a longer `totalTimeout`:
 
 ```javascript
-await git.execute({
+import GitPlumbing from '@git-stunts/plumbing';
+
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
+
+await plumbing.execute({
   args: ['repack', '--geometric=2', '-d'],
   timeout: 1800000, // each attempt may run for 30 minutes
 });

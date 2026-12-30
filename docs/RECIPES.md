@@ -94,8 +94,9 @@ for await (const chunk of stream) {
 If a command fails because the repository is locked, use a custom retry policy.
 
 ```javascript
-import { CommandRetryPolicy, isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing';
+import GitPlumbing, { CommandRetryPolicy, isPlumbingError, PlumbingErrorCode } from '@git-stunts/plumbing';
 
+const plumbing = await GitPlumbing.createDefault({ cwd: '.' });
 const policy = new CommandRetryPolicy({
   maxAttempts: 5,
   initialDelayMs: 200,
@@ -103,7 +104,7 @@ const policy = new CommandRetryPolicy({
 });
 
 try {
-  await git.execute({
+  await plumbing.execute({
     args: ['update-ref', 'refs/heads/main', newSha],
     retryPolicy: policy
   });
