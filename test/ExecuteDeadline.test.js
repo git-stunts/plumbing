@@ -31,7 +31,7 @@ describe('execute() of a runner that reports timedOut', () => {
   // Oracle: git-stunts/plumbing#98. A command stopped at its deadline did not
   // finish, so its output is a prefix, whatever exit code the runner reports.
   for (const code of [0, 1]) {
-    it(`rejects with the timeout error when the exit code is ${code}`, async () => {
+    it(`rejects with the timeout error when the runner reports exit code ${code}`, async () => {
       let runs = 0;
       const git = new GitPlumbing({
         runner: async () => {
@@ -43,8 +43,8 @@ describe('execute() of a runner that reports timedOut', () => {
       const outcome = await outcomeOf(git.execute({ args: ['cat-file', 'blob', 'HEAD'] }));
 
       expect(outcome.stdout).toBeUndefined();
-      expect(outcome.message).toBe(`Git command timed out (code ${code})`);
-      expect(outcome.details).toMatchObject({ timedOut: true, code, stdout: PREFIX });
+      expect(outcome.message).toBe('Git command timed out');
+      expect(outcome.details).toMatchObject({ timedOut: true, code: null, stdout: PREFIX });
       expect(runs).toBe(1);
     });
   }
@@ -176,7 +176,7 @@ describe('executeWithStatus() of a command stopped at its deadline', () => {
   const ARGS = ['cat-file', 'blob', 'HEAD'];
 
   for (const code of [0, 1]) {
-    it(`rejects with the timeout error when the exit code is ${code}`, async () => {
+    it(`rejects with the timeout error when the runner reports exit code ${code}`, async () => {
       const git = new GitPlumbing({
         runner: async () => completedWith({ code, signal: 'SIGKILL', stderr: 'diagnostics', timedOut: true }),
       });
@@ -184,12 +184,12 @@ describe('executeWithStatus() of a command stopped at its deadline', () => {
       const outcome = await outcomeOf(git.executeWithStatus({ args: ARGS }));
 
       expect(outcome.name).toBe('GitPlumbingError');
-      expect(outcome.message).toBe(`Git command timed out (code ${code}, SIGKILL)`);
+      expect(outcome.message).toBe('Git command timed out (SIGKILL)');
       expect(outcome.operation).toBe('GitPlumbing.executeWithStatus');
       expect(outcome.details).toMatchObject({
         args: ARGS,
         timedOut: true,
-        code,
+        code: null,
         signal: 'SIGKILL',
         stdout: PREFIX,
         stderr: 'diagnostics',

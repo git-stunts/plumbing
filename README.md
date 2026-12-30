@@ -384,7 +384,7 @@ try {
 | `UNREAD_OUTPUT_LIMIT_EXCEEDED` | `UnreadOutputLimitError` |
 | `SESSION_TERMINATED` | `SessionTerminatedError` |
 
-Codes are part of the public contract: a code is never renamed or reused. A subclass you define by extending a plumbing class is branded and has the code of the class it extends, unless it sets its own `code`: by assigning `this.code` in its constructor, or with a `code` getter or value on its prototype. `details.code` is unchanged: the six classes that already set it there keep the same value as `err.code`, and on a plain `GitPlumbingError` it can still hold git's exit code or a more specific reason such as `GIT_DIFF_TREE_FAILED`.
+Codes are part of the public contract: a code is never renamed or reused. A subclass you define by extending a plumbing class is branded and has the code of the class it extends, unless it sets its own `code`: by assigning `this.code` in its constructor, or with a `code` getter or value on its prototype. `details.code` is unchanged: the six classes that already set it there keep the same value as `err.code`, and on a plain `GitPlumbingError` it can still hold git's exit code or a more specific reason such as `GIT_DIFF_TREE_FAILED`. It holds a number only when git itself exited with it. When a deadline or a signal ended git, or git did not start, it is `null`, and `details.timedOut`, `details.signal` or `details.originalError` says why.
 
 ## 📖 Deep Dives
 

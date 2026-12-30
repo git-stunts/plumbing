@@ -733,7 +733,8 @@ describe('merge-tree session failure reasons', () => {
     const merges = await plumbing.openMergeTreeSession({ attributesFrom: base });
 
     await expect(merges.merge({ ours, theirs })).rejects.toMatchObject({
-      details: { code: 'MERGE_TREE_FAILED' },
+      message: 'git merge-tree failed: was killed by SIGSEGV',
+      details: { code: 'MERGE_TREE_FAILED', exitCode: null, signal: 'SIGSEGV' },
     });
     await merges.close();
   });

@@ -137,16 +137,14 @@ describe('plumbing error codes', () => {
 
   it("leaves git's numeric exit code in details.code", () => {
     const error = new GitErrorClassifier().classify({
-      code: 137,
+      code: 128,
       stderr: '',
-      timedOut: true,
-      signal: 'SIGKILL',
       args: ['cat-file'],
       traceId: 'trace',
       latency: 1,
       operation: 'op',
     });
-    expect(error.details.code).toBe(137);
+    expect(error.details.code).toBe(128);
     expect(error.code).toBe('GIT_PLUMBING_ERROR');
   });
 

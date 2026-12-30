@@ -143,7 +143,7 @@ describe('a Node command settles exactly once', () => {
 
     expect(completion.settlements).toBe(1);
     expect(completion.value.error).toBe(failure);
-    expect(completion.value.code).toBe(1);
+    expect(completion.value.code).toBeNull();
     expect(completion.value.stderr).toContain('spawn git ENOENT');
   });
 

@@ -539,6 +539,42 @@ describe('changed files with no host configuration', () => {
       expect(probes).toEqual([`${base}`, `${missing}`]);
     });
 
+    // Oracle: git-stunts/plumbing#115. A killed or unstarted `cat-file -e` gave
+    // no answer either.
+    it('does not report a missing object when the look for it was killed or did not start', async () => {
+      const { base, head } = await richPair(git);
+      const ports = ShellRunnerFactory.createPorts();
+      for (const probe of [{ command: 'sh', args: ['-c', 'kill -KILL $$'] }, { command: 'no-such-program-115', args: [] }]) {
+        const broken = new GitPlumbing({
+          cwd: repoPath,
+          runner: (options) => ports.runner(options.args[0] === 'cat-file' ? { ...options, ...probe } : options),
+          sessionRunner: ports.sessionRunner,
+        });
+
+        const error = await broken.changedFiles({ base, head, attributesFrom: base }).catch((caught) => caught);
+
+        expect(error.name).toBe('GitPlumbingError');
+      }
+    });
+
+    it('names the signal when git diff-tree was killed', async () => {
+      const { base, head } = await richPair(git);
+      const ports = ShellRunnerFactory.createPorts();
+      const killed = new GitPlumbing({
+        cwd: repoPath,
+        runner: ports.runner,
+        sessionRunner: Object.assign(
+          (options) => ports.sessionRunner({ ...options, command: 'sh', args: ['-c', 'kill -KILL $$'] }),
+          { capabilities: ports.sessionRunner.capabilities }
+        ),
+      });
+
+      const error = await killed.changedFiles({ base, head }).catch((caught) => caught);
+
+      expect(error.message).toBe('git diff-tree failed: was killed by SIGKILL');
+      expect(error.details).toMatchObject({ code: 'GIT_DIFF_TREE_FAILED', exitCode: null });
+    });
+
     it('reports another git failure with its own code, not as a missing object', async () => {
       const { head } = await richPair(git);
       const blob = GitSha.from(await writeBlob(git, 'not a tree\n'));

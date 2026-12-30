@@ -15,7 +15,8 @@ const READABLE_STREAM = z.custom(
 
 const SESSION_COMPLETION = z
   .object({
-    code: z.number().int(),
+    // `null` when the process gave no exit code: a deadline, a signal, a failed start.
+    code: z.number().int().nullable(),
     stderr: z.string(),
     timedOut: z.boolean(),
     error: z.unknown().optional(),

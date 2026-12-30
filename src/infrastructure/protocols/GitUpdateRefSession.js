@@ -1,4 +1,5 @@
 import GitProtocolError from '../../domain/errors/GitProtocolError.js';
+import CommandEnding from '../../domain/value-objects/CommandEnding.js';
 import InvalidArgumentError from '../../domain/errors/InvalidArgumentError.js';
 import GitRef from '../../domain/value-objects/GitRef.js';
 import ByteReader from '../ByteReader.js';
@@ -189,7 +190,7 @@ function normalizeExpectedOid(expectedOldOid, width) {
 }
 
 function refProcessError(result, operation, originalError) {
-  return new GitProtocolError(`git update-ref exited ${result.code}: ${result.stderr}`, operation, {
+  return new GitProtocolError(`git update-ref ${CommandEnding.ofSession(result).describe()}: ${result.stderr}`, operation, {
     originalError,
     result,
   });

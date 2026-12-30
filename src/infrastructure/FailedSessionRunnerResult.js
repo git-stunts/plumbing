@@ -14,7 +14,7 @@ export default class FailedSessionRunnerResult {
     });
     this.finished = Promise.resolve(
       Object.freeze({
-        code: 1,
+        code: null,
         error,
         signal: null,
         stderr: '',

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **BREAKING** **A command that gave no exit code no longer reports one**: when a deadline or a signal ended git, or git did not start, the error of `execute()` carried a number that git never gave: 1 on Node, 137 on Bun and Deno. Several git commands use exit code 1 for "no", so a caller read a killed `git symbolic-ref --quiet` as "not a symbolic ref" and could replace the ref. `details.code` is now `null` in these cases on every runtime, and `details.signal`, `details.timedOut` or `details.originalError` gives the reason. An exit code that git gave does not change (git-stunts/plumbing#115). What changes for a caller:
+  - `details.code`, and `code` in the result of `executeStream()`, of a session and of the built-in runners, can be `null`. Compare with `=== 0` or `!== 0`. `code ?? 0` and `code || 0` read `null` as success.
+  - The messages are `Git command timed out (SIGKILL)`, `Git command was killed by SIGTERM` and `Git command gave no exit code: <cause>`. `Git command timed out (code …)` no longer exists. The errors of the typed sessions name the same endings.
+  - `executeWithStatus()` rejects when a signal ended the command, when it did not start on Node, and when a custom runner reports no code. It returned a status of 1, 137 or 0.
+  - A custom runner that reports a number together with `timedOut: true`, a `signal` or an `error` gets the same treatment, also for 0 and for 128 with lock text in stderr. It should report `null`.
+  - A custom rule of `GitErrorClassifier` receives `null` as the code of such a command, so a rule that matched 137 no longer matches. `test(code, stderr, signal)` now receives the signal, and `create()` too. Which built-in failures are retried does not change.
+
 ## [4.0.0-rc.2] - 2026-12-29
 
 The second release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change what a timeout and the retry budget do to a command's outcome, what `execute()` and `executeStream()` do with a `timeout` key, how an error from another copy of plumbing is handled, and how an empty object-format answer is read. The open issues of the `v4.0.0` milestone land before 4.0.0 final.

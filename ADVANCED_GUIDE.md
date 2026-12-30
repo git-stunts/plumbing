@@ -29,7 +29,10 @@ if (result.timedOut) {
   // The deadline stopped git, so the chunks above are only part of the output
   throw new Error('git was stopped at its deadline');
 }
-console.log(`Exit code: ${result.code}`);
+if (result.code !== 0) {
+  // The code is null when a signal ended git: compare with 0, and do not write `code ?? 0`
+  throw new Error(`git failed: ${result.signal ?? result.code}`);
+}
 ```
 
 ## 2. Custom Execution Adapters (Runners)

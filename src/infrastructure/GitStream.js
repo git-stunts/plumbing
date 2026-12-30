@@ -13,7 +13,7 @@ const ENCODER = new TextEncoder();
 export default class GitStream {
   /**
    * @param {ReadableStream|import('node:stream').Readable} stream
-   * @param {Promise<{code: number, stderr: string}>} [exitPromise]
+   * @param {Promise<{code: number|null, stderr: string}>} [exitPromise]
    */
   constructor(stream, exitPromise = Promise.resolve({ code: 0, stderr: '' })) {
     this._stream = stream;

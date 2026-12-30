@@ -34,7 +34,7 @@ export default class ShellRunner {
    * @param {string[]} options.args
    * @param {string} [options.cwd]
    * @param {string|Uint8Array} [options.input]
-   * @returns {Promise<{stdout: string, stderr: string, code: number}>}
+   * @returns {Promise<{stdout: string, stderr: string, code: number|null}>}
    */
   static async run(options) {
     const runner = ShellRunnerFactory.create();
