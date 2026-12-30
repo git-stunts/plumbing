@@ -99,7 +99,7 @@ import { CommandRetryPolicy, isPlumbingError, PlumbingErrorCode } from '@git-stu
 const policy = new CommandRetryPolicy({
   maxAttempts: 5,
   initialDelayMs: 200,
-  totalTimeout: 5000 // 5 seconds max for the whole operation
+  totalTimeout: 5000 // start no retry once 5 seconds have passed
 });
 
 try {

@@ -13,7 +13,9 @@ export default class CommandRetryPolicy {
    * @param {number} [options.maxAttempts=3]
    * @param {number} [options.initialDelayMs=100]
    * @param {number} [options.backoffFactor=2]
-   * @param {number} [options.totalTimeout=30000] - Total timeout for all attempts in ms.
+   * @param {number} [options.totalTimeout=30000] - Retry budget in ms: no attempt after
+   *   the first starts once this long has passed. It does not stop a running attempt or change
+   *   its outcome. 0 disables the budget.
    */
   constructor({ maxAttempts = 3, initialDelayMs = 100, backoffFactor = 2, totalTimeout = 30000 } = {}) {
     if (maxAttempts < 1) {
