@@ -21,7 +21,9 @@ import GitMergeResult from './src/domain/value-objects/GitMergeResult.js';
 
 // Entities
 import GitBlob from './src/domain/entities/GitBlob.js';
+import GitCommit from './src/domain/entities/GitCommit.js';
 import GitTree from './src/domain/entities/GitTree.js';
+import GitTreeEntry from './src/domain/entities/GitTreeEntry.js';
 
 // Services
 import GitPlumbingError from './src/domain/errors/GitPlumbingError.js';
@@ -167,7 +169,9 @@ export {
   GitSignature,
   GitChangedFile,
   GitBlob,
+  GitCommit,
   GitTree,
+  GitTreeEntry,
   GitPersistenceService,
   GitCommandBuilder,
   ShellRunnerFactory,

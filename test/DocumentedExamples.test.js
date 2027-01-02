@@ -89,8 +89,8 @@ await plumb.execute({ args: ['gc', { a: 1 }], retryPolicy: policy, timeout: 5, .
       'plumb.executeStream() has no option maxBytes',
     ],
     ['a missing import', `const plumb = await GitPlumbing.createDefault();`, 'GitPlumbing is not imported'],
-    ['a name the package does not export', `import { GitCommit } from '@git-stunts/plumbing';`, 'GitCommit is not exported'],
-    ['a class from nowhere', `const c = new GitCommit({ sha });`, 'new GitCommit() is not imported'],
+    ['a name the package does not export', `import { NotAnExport } from '@git-stunts/plumbing';`, 'NotAnExport is not exported'],
+    ['a class from nowhere', `const c = new NotAnExport({ sha });`, 'new NotAnExport() is not imported'],
   ];
   for (const [what, example, problem] of BROKEN) {
     it(`reports ${what}`, () => {

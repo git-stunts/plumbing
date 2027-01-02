@@ -110,6 +110,15 @@ that names `files` before any Git command runs.
 
 A tree entry path (a `files[].path` here, or the `path` of a `GitTreeEntry`) is non-empty and holds no newline and no NUL byte. `git mktree` reads one entry per line, so either byte could make git write an entry the caller never supplied; such a path is a `ValidationError` before any git runs, and `createCommitFromFiles()` checks every path before it writes any blob. A path that starts with `"` is written C-quoted, which git reads back to the same bytes, so it is stored as given rather than unquoted.
 
+### Writing Commit Objects
+
+Import `GitCommit` and `GitTreeEntry` from `@git-stunts/plumbing` to build Git
+objects one at a time. Pass a `GitTreeEntry` to `GitTree.addEntry()`, which returns
+the resulting tree. Write that tree with `writeTree()`, then pass its id as
+`treeSha` when constructing a `GitCommit`. The repository service's
+`writeCommit()` takes that commit and returns its id as a `GitSha`. Use
+`updateRef()` if you want a branch to point to the commit.
+
 ### Non-Mutating Prune Inspection
 
 Stream loose unreachable objects that Git considers older than a canonical UTC
