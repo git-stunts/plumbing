@@ -34,7 +34,7 @@ async function openPlumbing(cwd) {
 }
 ```
 
-If a handwritten `.d.ts` still declares a synchronous return, `tsc` accepts the broken call. Change the return type in that declaration from `GitPlumbing` to `Promise<GitPlumbing>`. For example, the relevant part of a shim for a project that uses only `cwd` and `execute({ args })` is:
+If a handwritten `.d.ts` still declares a synchronous return, `tsc` accepts the broken call. Change the return type in that declaration from `GitPlumbing` to `Promise<GitPlumbing>`. This shim covers a project that uses `cwd` and `execute({ args })`.
 
 ```typescript
 declare module '@git-stunts/plumbing' {
@@ -49,7 +49,7 @@ If you construct `new GitPlumbing({ cwd })` directly, add an explicit `runner` o
 
 ## Accept both object ID formats
 
-If a query returns a 64-character ID, or a validator starts accepting one, update your storage, parsers, validation and fixtures to handle both 40 hex digits for SHA-1 and 64 for SHA-256. Use `GitSha.from(id)` for validation and read its `format` (`sha1` or `sha256`) wherever behavior depends on the format. For example, to get the empty tree in the format of a known repository ID:
+If a query returns a 64-character ID, or a validator starts accepting one, update your storage, parsers, validation and fixtures to handle both 40 hex digits for SHA-1 and 64 for SHA-256. Use `GitSha.from(id)` for validation and read its `format` (`sha1` or `sha256`) wherever behavior depends on the format. This example uses a known repository ID to get the empty tree for its format.
 
 ```javascript
 import { GitSha } from '@git-stunts/plumbing';
@@ -157,13 +157,13 @@ async function readIfPresent(read) {
 }
 ```
 
-Use `isPlumbingError(err)` to match any branded plumbing error. The code argument matches the error's class code; `err.details.code` can describe a more specific reason or contain Git's exit code. For an older version without the brand, keep the checks supported by that version until you can upgrade it too. See the [error catalog](https://github.com/git-stunts/plumbing/blob/main/docs/ERROR_CATALOG.md) for error details and recovery guidance.
+Use `isPlumbingError(err)` to match any branded plumbing error. The code argument matches the error's class code. `err.details.code` can describe a more specific reason or contain Git's exit code. For an older version without the brand, keep the checks supported by that version until you can upgrade it too. See error details and recovery guidance in the [error catalog](https://github.com/git-stunts/plumbing/blob/main/docs/ERROR_CATALOG.md).
 
 ## Keep one copy of plumbing
 
 If an application and a library pass plumbing instances across their boundary, align their dependencies so they share one copy. For libraries accepting or returning these instances, put `@git-stunts/plumbing` in `peerDependencies` with a matching range in `devDependencies`. If the library owns its instance, declare a compatible range such as `^4.0.0` in `dependencies`.
 
-If your application uses plumbing only through git-warp, check both git-warp and git-cas in the dependency graph. Prefer versions of both libraries that accept `^4`. During migration, the application can temporarily pin the resolution at its root, after checking that the downstream versions work with 4.x. The [git-warp single-copy fix](https://github.com/git-stunts/git-warp/pull/1242) gives an example of coordinating the two versions.
+If your application uses plumbing only through git-warp, check both git-warp and git-cas in the dependency graph. Prefer versions of both libraries that accept `^4`. During migration, the application can temporarily pin the resolution at its root, after checking that the downstream versions work with 4.x. For an example of coordinating the two versions, see the [git-warp single-copy fix](https://github.com/git-stunts/git-warp/pull/1242).
 
 For npm, add `overrides` to the root `package.json`. If the application also declares plumbing directly, use the same specifier there. [npm overrides](https://docs.npmjs.com/cli/v11/configuring-npm/package-json#overrides)
 
