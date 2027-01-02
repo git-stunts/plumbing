@@ -31,11 +31,18 @@ const PLUMBING_ERRORS = new Set([
   'SessionTerminatedError',
 ]);
 
-// Keep complete strings and comments out of code matches, preserving their newlines.
+// A slash after an expression is normally division. Only read a regex where
+// an expression can start, so division cannot swallow a factory call.
+const BEFORE_REGEX = new Set(
+  '( [ { ${ , ; : ? = => === !== ! & | + - * / % ^ ~ < > return throw case yield await'.split(' ')
+);
+
 // This is deliberately a lexical check, with no attempt to resolve aliases or types.
 function tokens(text) {
   const pattern =
-    /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60|[\w$]+|===|!==|=>|\?\.|./gu;
+    /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|[\w$]+|===|!==|=>|\?\.|\+\+|--|./uy;
+  const regex = /\/(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[a-z]*/iy;
+  const template = /(?:\\[\s\S]|[^\x60\\$]|\$(?!\{))*(?:\x60|\$\{|\\?$)/y;
   let line = 1;
   const words = [];
   const lines = [];
@@ -45,18 +52,43 @@ function tokens(text) {
     ['(', ')'],
     ['{', '}'],
     ['[', ']'],
+    ['${', '}'],
   ]);
-  for (const [word] of text.matchAll(pattern)) {
-    if (!/^(?:\s|\/\/|\/\*)/.test(word)) {
-      const index = words.length;
-      if (closer.has(word)) stack.push(index);
-      else if (stack.length && closer.get(words[stack.at(-1)]) === word) {
-        const start = stack.pop();
-        pairs.set(start, index);
-        pairs.set(index, start);
+
+  function record(word) {
+    const index = words.length;
+    if (closer.has(word)) stack.push(index);
+    else if (stack.length && closer.get(words[stack.at(-1)]) === word) {
+      const start = stack.pop();
+      pairs.set(start, index);
+      pairs.set(index, start);
+    }
+    words.push(word);
+    lines.push(line);
+  }
+
+  while (pattern.lastIndex < text.length) {
+    const start = pattern.lastIndex;
+    let [word] = pattern.exec(text);
+    if (word === '/' && (!words.length || BEFORE_REGEX.has(words.at(-1)))) {
+      regex.lastIndex = start;
+      const literal = regex.exec(text);
+      if (literal) {
+        word = literal[0];
+        pattern.lastIndex = regex.lastIndex;
       }
-      words.push(word);
-      lines.push(line);
+    }
+    // Resume raw text only at the matching substitution brace. Nested
+    // objects, functions and templates use the same delimiter stack.
+    if (word === '`' || (word === '}' && words[stack.at(-1)] === '${')) {
+      if (word === '}') record(word);
+      template.lastIndex = pattern.lastIndex;
+      word += template.exec(text)[0];
+      pattern.lastIndex = template.lastIndex;
+      record(word);
+      if (word.endsWith('${')) record('${');
+    } else if (!/^(?:\s|\/\/|\/\*)/.test(word)) {
+      record(word);
     }
     if (word.includes('\n')) line += word.split('\n').length - 1;
   }
@@ -121,9 +153,9 @@ function checkFactory({ words, pairs }, index, declaration, report) {
 function checkConstructor({ words, pairs }, index, report) {
   if (words[index + 1] !== 'GitPlumbing') return;
   const args = skipTypeArgs(words, index + 2);
-  if (words[args] !== '(') return;
+  if (['.', '?.', '['].includes(words[args])) return;
   const start = args + 1;
-  if (words[start] !== ')' && words[start] !== '}') {
+  if (words[args] === '(' && words[start] !== ')') {
     // Only literal options can be inspected without resolving a variable.
     if (words[start] !== '{') return;
     for (let i = start + 1; i < pairs.get(start); i++) {
@@ -142,6 +174,10 @@ function checkConstructor({ words, pairs }, index, report) {
 function fixedWidth(words, i) {
   const word = words[i];
   if (/^['"\x60][0-9a-f]{40}['"\x60]$/i.test(word)) return true;
+  if (word.startsWith('/') && word.includes('{40}')) {
+    // Ignore escaped braces and character classes inside a regex.
+    return word.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, ' ').includes('{40}');
+  }
   if (word === '{' && words[i + 1] === '40' && words[i + 2] === '}') return true;
   return (
     word === 'length' &&
@@ -201,8 +237,20 @@ function consumed(words, index) {
 function startsFunction({ words, pairs }, i) {
   if (words[i] !== '{') return false;
   if (words[i - 1] === '=>') return true;
-  if (words[i - 1] !== ')') return false;
-  return !['if', 'for', 'while', 'switch', 'catch', 'await'].includes(words[pairs.get(i - 1) - 1]);
+  // Step back over a TypeScript return type. Skip paired object and array
+  // types as units so that property colons cannot end the search early.
+  let end = i - 1;
+  if (words[end] !== ')') {
+    while (end >= 0) {
+      if (/^[\w$.<>&|,]+$/.test(words[end])) end--;
+      else if (['}', ']'].includes(words[end]) && pairs.has(end)) end = pairs.get(end) - 1;
+      else break;
+    }
+    if (end === i - 1 || words[end] !== ':') return false;
+    end--;
+  }
+  if (words[end] !== ')') return false;
+  return !['if', 'for', 'while', 'switch', 'catch', 'await'].includes(words[pairs.get(end) - 1]);
 }
 
 // For a simple TypeScript annotation, read the binding to the left of ': Type'.

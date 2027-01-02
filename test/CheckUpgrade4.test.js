@@ -121,6 +121,87 @@ describe('the read-only 4.x upgrade check', () => {
     );
   });
 
+  it('scans template substitutions, including nested ones, but skips raw and escaped text', () => {
+    const dir = project({
+      'templates.js': [
+        'const text = `${GitPlumbing.createDefault().execute(cmd)}`;',
+        'const sample = `GitPlumbing.createDefault() \\${new GitPlumbing()}',
+        '${format({ label: `nested ${GitPlumbing.createDefault()?.execute(cmd)}` })}',
+        '${(await GitPlumbing.createDefault()).execute(cmd)} GitPlumbing.createDefault()`;',
+        'const id = `0123456789abcdef0123456789abcdef01234567`;',
+        'const label = `${prefix}0123456789abcdef0123456789abcdef01234567`;',
+      ].join('\r\n'),
+    });
+    expect(findings(dir).map(({ line, hazard }) => [line, hazard])).toEqual([
+      [1, 'unawaited-default'],
+      [3, 'unawaited-default'],
+      [5, 'fixed-id-width'],
+    ]);
+  });
+
+  it('keeps regex contents apart from code and comments without hiding id widths or division', () => {
+    const dir = project({
+      'regex.js': [
+        'const matcher = /[/*]/;',
+        'const git = GitPlumbing.createDefault();',
+        'new GitPlumbing();',
+        'const sha = /refs\\/[0-9a-f]{40}/i;',
+        'const sample = /GitPlumbing.createDefault()|[{40}]/;',
+        'const ratio = total / GitPlumbing.createDefault().count / count;',
+      ].join('\n'),
+    });
+    expect(findings(dir).map(({ line, hazard }) => [line, hazard])).toEqual([
+      [2, 'unawaited-default'],
+      [3, 'missing-runner'],
+      [4, 'fixed-id-width'],
+      [6, 'unawaited-default'],
+    ]);
+  });
+
+  it('checks constructors without parentheses but leaves member constructors alone', () => {
+    const dir = project({
+      'constructor.ts': [
+        'new GitPlumbing;',
+        'new GitPlumbing.Factory();',
+        'new GitPlumbing["Factory"]();',
+        'new GitPlumbing({ runner });',
+        'const instance = new GitPlumbing',
+      ].join('\n'),
+    });
+    expect(findings(dir).map(({ line, hazard }) => [line, hazard])).toEqual([
+      [1, 'missing-runner'],
+      [5, 'missing-runner'],
+    ]);
+  });
+
+  it('bounds stream readers to their own typed function, including nested methods', () => {
+    const dir = project({
+      'streams.ts': [
+        'async function lazy(): Promise<GitStream> {',
+        '  const output = await git.executeStream(cmd);',
+        '  return output;',
+        '}',
+        'function unrelated(output: GitStream): void { output.collect(); }',
+        'const saved = session.stdout;',
+        'class Reader { read(saved: GitStream): void { saved.collect(); } }',
+        'async function read(): Promise<string> {',
+        '  const result = await git.executeStream(cmd);',
+        '  return result.text();',
+        '}',
+        'async function wrapped(): Promise<{ streams: GitStream[] }> {',
+        '  const local = await git.executeStream(cmd);',
+        '  return { streams: [local] };',
+        '}',
+        'const local = otherStream; local.read();',
+      ].join('\n'),
+    });
+    expect(findings(dir).map(({ line, hazard }) => [line, hazard])).toEqual([
+      [2, 'unread-stream'],
+      [6, 'unread-stream'],
+      [13, 'unread-stream'],
+    ]);
+  });
+
   it('reports a 3.x range beside a consumer and leaves 4.x alone', () => {
     const dir = project({
       'package.json': manifest('^3.1.0', { '@git-stunts/git-cas': '^8' }),
