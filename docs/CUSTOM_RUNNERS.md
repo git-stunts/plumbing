@@ -61,10 +61,7 @@ not completion.
 The built-in runners keep to these rules:
 
 - **Process groups.** Each command starts as the leader of a new process group.
-  At the deadline the runner sends `SIGKILL` to the whole group and ends both
-  pipes, so a reader sees the end of stdout, and `exitPromise` resolves with
-  `timedOut: true` once the leader has exited and both released pipes have
-  closed; stderr then holds what arrived before the deadline. After a `SIGKILL`, or once the command has completed, the
+  At the deadline the runner sends `SIGKILL` to the whole group. A read of unfinished stdout fails with a `GitPlumbingError` with `details.timedOut: true` and `details.code: null`. Use `destroy(error)` on Node or `controller.error(error)` for a Web stream. Handle the Node error event even if no reader is attached. Leave stdout alone if it has already ended. End stderr cleanly to keep the diagnostics. Resolve `exitPromise` with `timedOut: true` once the leader exits and both released pipes close. A consumer must still await `finished` and check both `code` and `timedOut`. After a `SIGKILL`, or once the command has completed, the
   group id is never signalled again: the leader may have been reaped and its
   id reused.
 - **`signal` and `code`.** `signal` is the signal the leader died of, whoever
@@ -189,7 +186,7 @@ interface SessionRunnerResult {
 be idempotent. `finished` must settle exactly once after success, timeout,
 termination, or early process exit, and stderr collection must stay bounded.
 The built-in session runners keep the same rules as `run()`: at the session's
-`timeout` they stop the whole group and end both pipes. `terminate()` sends
+`timeout` they stop the whole group, fail unfinished stdout with the timeout error and end stderr cleanly. `terminate()` sends
 `SIGTERM` to the whole group and does not escalate. It ends stdout at once, and
 stderr once git has exited, so `finished` settles once git exits after that
 `SIGTERM`, even when the output was never read. A session without a `timeout`

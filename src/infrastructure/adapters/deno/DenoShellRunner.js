@@ -115,7 +115,9 @@ export default class DenoShellRunner {
 
     const finished = ProcessDeadline.settle({
       exited,
-      outputs: [stdout, stderr],
+      args,
+      stdout,
+      stderr,
       timeout,
       onDeadline: () => {
         void closeInput(true).catch(() => {});
@@ -196,7 +198,9 @@ export default class DenoShellRunner {
 
     const exitPromise = ProcessDeadline.settle({
       exited: DenoShellRunner._exited(child),
-      outputs: [stdout, stderr],
+      args,
+      stdout,
+      stderr,
       timeout,
       onDeadline: () => {
         void writer.abort().catch(() => {});
