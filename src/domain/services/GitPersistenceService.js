@@ -72,10 +72,7 @@ export default class GitPersistenceService {
       throw new InvalidArgumentError('Expected instance of GitTree', 'GitPersistenceService.writeTree');
     }
 
-    // Everything git receives is taken before the format read awaits, so git
-    // receives exactly the ids checked, however the tree changes meanwhile.
-    const ids = tree.entries.map((entry, index) => [`entries[${index}].sha`, entry.sha.toString()]);
-    const input = tree.toMktreeFormat();
+    const { input, ids } = tree.prepareMktreeInput();
     const args = GitCommandBuilder.mktree().build();
 
     // The format read and mktree run in one repository, wherever the process

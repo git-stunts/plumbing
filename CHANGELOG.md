@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A custom rule of `GitErrorClassifier` receives `null` as the code of such a command, so a rule that matched 137 no longer matches. `test(code, stderr, signal)` now receives the signal, and `create()` too. Which built-in failures are retried does not change.
 - **BREAKING** **A session whose process did not exit is never a success**: when a custom session runner reported `code: 0` together with a `signal`, `changedFiles()` returned an empty or partial list as a complete one, a merge-tree batch returned its answers, and `close()` of a mktree, cat-file, update-ref or fast-import session resolved. Each one now rejects and names the signal. `finished` of a `CommandSession` has `code: null` when the runner reports a `signal` or `timedOut: true`, whatever number it reports. `terminate()` and `abort()` still resolve. The built-in runners already report `null`, so nothing changes for them (git-stunts/plumbing#116).
 
+### Security
+
+- `writeTree()` reads and validates each entry's mode and object id once when it builds `git mktree` input. An invalid mode or malformed id set after construction raises `ValidationError` before any Git process starts. The same id is checked against the repository's object format before `git mktree` runs. The entry type comes from the validated mode, including `commit` for gitlinks (git-stunts/plumbing#95).
+
 ## [4.0.0-rc.2] - 2026-12-29
 
 The second release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change what a timeout and the retry budget do to a command's outcome, what `execute()` and `executeStream()` do with a `timeout` key, how an error from another copy of plumbing is handled, and how an empty object-format answer is read. The open issues of the `v4.0.0` milestone land before 4.0.0 final.
