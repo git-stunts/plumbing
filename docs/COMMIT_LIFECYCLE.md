@@ -26,6 +26,9 @@ const blobSha = await persistence.writeBlob(blob);
 ## 🌳 2. Building GitTrees
 
 Trees map filenames to blobs (or other trees) and assign file modes.
+To add an entry one at a time, import `GitTreeEntry` from
+`@git-stunts/plumbing`, construct it with `{ path, sha, mode }`, and pass it to
+`tree.addEntry(entry)`. Use the tree that the method returns.
 
 ```javascript
 import { GitTree } from '@git-stunts/plumbing';
@@ -40,7 +43,14 @@ const treeSha = await persistence.writeTree(tree);
 
 ## 📝 3. Creating GitCommits
 
-Commits wrap trees with metadata like author, committer, and message. Write one with `git commit-tree`, which reads the message from its input.
+Commits wrap trees with metadata like author, committer, and message.
+To write one through the persistence service, import `GitCommit` from
+`@git-stunts/plumbing` and construct it with `sha: null`, the `treeSha`,
+`author`, `committer`, and `message`. Supply `parents` as an array of commit
+ids when the commit has parents. `persistence.writeCommit(commit)` returns the
+new commit id as a `GitSha`.
+
+This example uses `git commit-tree`, which reads the message from its input.
 
 ```javascript
 import { GitSignature } from '@git-stunts/plumbing';

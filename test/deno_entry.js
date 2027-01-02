@@ -12,6 +12,7 @@ import './GitProtocolSessions.test.js';
 import './GitMktreeTransport.test.js';
 import './GitMergeTreeSession.test.js';
 import './GitCommitFlow.test.js';
+import './PublicCommitEntities.test.js';
 import './GitRef.test.js';
 import './GitSha.test.js';
 import './PruneInspection.test.js';
