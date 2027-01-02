@@ -123,8 +123,13 @@ const stream = await plumbing.inspectPrunableObjects({
 for await (const chunk of stream) {
   // Parse Git's `<object-id> <type>` records incrementally.
 }
-await stream.finished;
+const result = await stream.finished;
+if (result.timedOut || result.code !== 0) {
+  throw new Error('Prune inspection failed');
+}
 ```
+
+A deadline that cuts off stdout now rejects the read with a `GitPlumbingError` and `details.timedOut: true`. This applies to `executeStream()` and session stdout. Discard any partial records. Still await `finished` and check both `timedOut` and `code` before acting on the records. Git can close stdout before it times out or exits unsuccessfully. See [Upgrading stream readers](UPGRADING.md#stream-readers).
 
 ### Changed Files Between Two Commits
 

@@ -3,6 +3,8 @@
  */
 
 import { DEFAULT_MAX_BUFFER_SIZE } from '../ports/RunnerOptionsSchema.js';
+import OutputEnding from './OutputEnding.js';
+import { nodeChunks } from './adapters/node/NodeReadable.js';
 
 const ENCODER = new TextEncoder();
 
@@ -32,27 +34,38 @@ export default class GitStream {
       return this._stream.getReader();
     }
 
-    // Node.js stream adapter using async iterator
-    const it = this._stream[Symbol.asyncIterator]();
-
+    const it = this.#nodeChunks();
     return {
-      read: async () => {
-        try {
-          const { done, value } = await it.next();
-          return { done, value };
-        } catch (err) {
-          /**
-           * Handle premature close in Node.js.
-           * This happens if the underlying process exits or is killed before the stream ends.
-           */
-          if (err.code === 'ERR_STREAM_PREMATURE_CLOSE') {
-            return { done: true, value: undefined };
-          }
-          throw err;
-        }
-      },
+      read: () => it.next(),
       releaseLock: () => {}
     };
+  }
+
+  /**
+   * A premature close is normal only when our caller cancelled the stream.
+   * Some runtimes return done for a stream destroyed before the first read;
+   * check its end state as well as the iterator's rejection.
+   * @private
+   */
+  async *#nodeChunks() {
+    const source = this._stream;
+    try {
+      yield* nodeChunks(source);
+    } catch (error) {
+      if (source.errored) {
+        throw source.errored;
+      }
+      if (error?.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+        throw error;
+      }
+      if (!this._destroyed) {
+        throw OutputEnding.closedEarly(error);
+      }
+      return;
+    }
+    if (source.destroyed && source.readableEnded === false && !this._destroyed) {
+      throw source.errored ?? OutputEnding.closedEarly();
+    }
   }
 
   /**
@@ -65,38 +78,58 @@ export default class GitStream {
    * @returns {Promise<Uint8Array|string>}
    * @throws {Error} If maxBytes is exceeded.
    */
-  async collect({ maxBytes = DEFAULT_MAX_BUFFER_SIZE, asString = false, encoding = 'utf-8' } = {}) {
+  async collect(options = {}) {
+    const { output, deadline } = await this.#buffer(options);
+    if (deadline) {
+      throw deadline;
+    }
+    return output;
+  }
+
+  /**
+   * Keep a prefix only as evidence for the command's timeout classifier.
+   * A reader of collect() never gets the prefix as a successful answer.
+   * @internal
+   */
+  static async collectCommand(stream, options) {
+    const { output, deadline } = await stream.#buffer(options);
+    const result = await stream.finished;
+    if (deadline && result.timedOut !== true) {
+      throw deadline;
+    }
+    return { stdout: output, result };
+  }
+
+  /** @private */
+  async #buffer({ maxBytes = DEFAULT_MAX_BUFFER_SIZE, asString = false, encoding = 'utf-8' }) {
     const chunks = [];
     let totalBytes = 0;
-
+    let deadline;
     try {
       for await (const chunk of this) {
-        // Optimized: Check for Uint8Array to avoid redundant encoding
         const bytes = chunk instanceof Uint8Array ? chunk : ENCODER.encode(String(chunk));
-        
         if (totalBytes + bytes.length > maxBytes) {
           throw new Error(`Buffer limit exceeded: ${maxBytes} bytes`);
         }
-
         chunks.push(bytes);
         totalBytes += bytes.length;
       }
-
-      const result = new Uint8Array(totalBytes);
-      let offset = 0;
-      for (const chunk of chunks) {
-        result.set(chunk, offset);
-        offset += chunk.length;
+    } catch (error) {
+      if (!OutputEnding.isDeadline(error)) {
+        throw error;
       }
-
-      if (asString) {
-        return new TextDecoder(encoding).decode(result);
-      }
-
-      return result;
+      deadline = error;
     } finally {
       await this.destroy();
     }
+
+    const result = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return { output: asString ? new TextDecoder(encoding).decode(result) : result, deadline };
   }
 
   /**
@@ -111,7 +144,7 @@ export default class GitStream {
     try {
       // Favor native async iterator if available (Node 10+, Deno, Bun)
       if (typeof this._stream[Symbol.asyncIterator] === 'function') {
-        yield* this._stream;
+        yield* typeof this._stream.getReader === 'function' ? this._stream : this.#nodeChunks();
         return;
       }
 

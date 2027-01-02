@@ -360,9 +360,7 @@ export default class GitPlumbing {
     return this.orchestrator.orchestrate({
       execute: async () => {
         const stream = await this.executeStream({ args, input, env, timeout });
-        const stdout = await stream.collect({ maxBytes, asString: true });
-        const result = await stream.finished;
-        return { stdout, result };
+        return GitStream.collectCommand(stream, { maxBytes, asString: true });
       },
       retryPolicy,
       args,
@@ -742,7 +740,7 @@ export default class GitPlumbing {
       });
       await session.closeInput().catch(() => {});
       try {
-        output = await session.stdout.collect({ maxBytes });
+        ({ stdout: output, result } = await GitStream.collectCommand(session.stdout, { maxBytes }));
       } catch (error) {
         session.terminate();
         await session.finished.catch(() => {});
@@ -756,7 +754,6 @@ export default class GitPlumbing {
           originalError: error,
         });
       }
-      result = await session.finished;
     } finally {
       await directory.dispose();
     }
@@ -861,8 +858,7 @@ export default class GitPlumbing {
     let result;
     try {
       const stream = await this.executeStream({ args });
-      stdout = await stream.collect({ maxBytes, asString: true });
-      result = await stream.finished;
+      ({ stdout, result } = await GitStream.collectCommand(stream, { maxBytes, asString: true }));
     } catch (err) {
       throw new GitPlumbingError(err.message, 'GitPlumbing.executeWithStatus', {
         args,

@@ -68,16 +68,28 @@ async function untilExited(pid) {
   }
 }
 
+/** Keep the PIDs printed before the deadline, and check the stream ending separately. */
+async function readStandIn(stream, finished) {
+  let stdout = '';
+  let failure;
+  try {
+    for await (const chunk of stream) {
+      stdout += DECODER.decode(chunk);
+    }
+  } catch (error) {
+    failure = error;
+  }
+  return { stdout, failure, completion: await finished };
+}
+
 async function runStandIn(script, timeout = DEADLINE_MS) {
   const result = await ShellRunner.run({ command: 'sh', args: ['-c', script], timeout });
-  const stdout = await readText(result.stdoutStream);
-  return { stdout, completion: await result.exitPromise };
+  return readStandIn(result.stdoutStream, result.exitPromise);
 }
 
 async function openStandIn(script, timeout = DEADLINE_MS) {
   const session = await ShellRunner.open({ command: 'sh', args: ['-c', script], timeout });
-  const stdout = await readText(session);
-  return { stdout, completion: await session.finished };
+  return readStandIn(session, session.finished);
 }
 
 /** Waits on the condition, never on a duration: a file that never appears hangs the test. */
@@ -105,7 +117,8 @@ function scratchDir() {
 
 describe('a deadline stops the whole process group', () => {
   it('stops a command that never answers', async () => {
-    const { stdout, completion } = await runStandIn(`echo $$; exec ${NEVER}`);
+    const { stdout, completion, failure } = await runStandIn(`echo $$; exec ${NEVER}`);
+    expect(failure).toMatchObject({ name: 'GitPlumbingError', details: { timedOut: true } });
     const [leader] = pidsIn(stdout);
 
     expect(completion.timedOut).toBe(true);
@@ -115,7 +128,8 @@ describe('a deadline stops the whole process group', () => {
   });
 
   it('stops a grandchild that holds stdout open', async () => {
-    const { stdout, completion } = await runStandIn(`${NEVER} & echo $!; echo $$; wait`);
+    const { stdout, completion, failure } = await runStandIn(`${NEVER} & echo $!; echo $$; wait`);
+    expect(failure).toMatchObject({ name: 'GitPlumbingError', details: { timedOut: true } });
     const [grandchild, leader] = pidsIn(stdout);
 
     expect(completion.timedOut).toBe(true);
@@ -126,7 +140,8 @@ describe('a deadline stops the whole process group', () => {
   });
 
   it('stops a grandchild that outlives a child that exits at once', async () => {
-    const { stdout, completion } = await runStandIn(`${NEVER} & echo $!`);
+    const { stdout, completion, failure } = await runStandIn(`${NEVER} & echo $!`);
+    expect(failure).toMatchObject({ name: 'GitPlumbingError', details: { timedOut: true } });
     const [grandchild] = pidsIn(stdout);
 
     expect(completion.timedOut).toBe(true);
@@ -136,7 +151,8 @@ describe('a deadline stops the whole process group', () => {
   });
 
   it('stops a grandchild that holds only stderr open', async () => {
-    const { stdout, completion } = await runStandIn(`${NEVER} >/dev/null & echo $!`);
+    const { stdout, completion, failure } = await runStandIn(`${NEVER} >/dev/null & echo $!`);
+    expect(failure).toBeUndefined();
     const [grandchild] = pidsIn(stdout);
 
     expect(completion.timedOut).toBe(true);
@@ -147,7 +163,8 @@ describe('a deadline stops the whole process group', () => {
   it('returns at the deadline when a helper that left the group holds the pipe', async () => {
     // `setsid` puts the helper beyond the group signal, so only the bounded
     // reading of the pipes can return the call. The test stops it afterwards.
-    const { stdout, completion } = await runStandIn(`setsid ${NEVER} & echo $!; wait`);
+    const { stdout, completion, failure } = await runStandIn(`setsid ${NEVER} & echo $!; wait`);
+    expect(failure).toMatchObject({ name: 'GitPlumbingError', details: { timedOut: true } });
     const [escaped] = pidsIn(stdout);
     try {
       expect(completion.timedOut).toBe(true);
@@ -157,7 +174,8 @@ describe('a deadline stops the whole process group', () => {
   });
 
   it('stops a session and the grandchild holding its stdout', async () => {
-    const { stdout, completion } = await openStandIn(`${NEVER} & echo $!; echo $$; wait`);
+    const { stdout, completion, failure } = await openStandIn(`${NEVER} & echo $!; echo $$; wait`);
+    expect(failure).toMatchObject({ name: 'GitPlumbingError', details: { timedOut: true } });
     const [grandchild, leader] = pidsIn(stdout);
 
     expect(completion.timedOut).toBe(true);
@@ -168,14 +186,16 @@ describe('a deadline stops the whole process group', () => {
   });
 
   it('reports a command killed by a signal of its own as that signal, not a deadline', async () => {
-    const { completion } = await runStandIn('kill -KILL $$', NOT_THE_SUBJECT_MS);
+    const { completion, failure } = await runStandIn('kill -KILL $$', NOT_THE_SUBJECT_MS);
+    expect(failure).toBeUndefined();
 
     expect(completion).toMatchObject({ timedOut: false, signal: 'SIGKILL' });
     expect(completion.code).not.toBe(0);
   });
 
   it('reports a session killed by a signal of its own as that signal, not a deadline', async () => {
-    const { completion } = await openStandIn('kill -KILL $$', NOT_THE_SUBJECT_MS);
+    const { completion, failure } = await openStandIn('kill -KILL $$', NOT_THE_SUBJECT_MS);
+    expect(failure).toBeUndefined();
 
     expect(completion).toMatchObject({ timedOut: false, signal: 'SIGKILL' });
     expect(completion.code).not.toBe(0);

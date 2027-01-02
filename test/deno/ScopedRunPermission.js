@@ -22,6 +22,7 @@ describe('Deno with a scoped --allow-run', () => {
 
     expect(output.code).toBe(0);
     expect(report.timedOut).toBe(true);
+    expect(report.readError).toEqual({ name: 'GitPlumbingError', timedOut: true });
     expect(report.groupSignalError).toMatch(/NotCapable|PermissionDenied/u);
   });
 });

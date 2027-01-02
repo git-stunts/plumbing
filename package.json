@@ -54,6 +54,7 @@
     "signature.js",
     "errors.js",
     "README.md",
+    "UPGRADING.md",
     "LICENSE",
     "NOTICE",
     "SECURITY.md"

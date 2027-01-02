@@ -9,6 +9,49 @@ import isPlumbingError from '../errors/isPlumbingError.js';
 import PlumbingErrorCode from '../errors/PlumbingErrorCode.js';
 
 /**
+ * What git prints before its message about a lock. A name of a path or a ref
+ * never comes before it, so a name that contains the message does not match
+ * (git-stunts/plumbing#112).
+ */
+const BEFORE_LOCK = String.raw`^(?:fatal|error): (?:update_ref failed for ref '[^ :]+': |\w+: )?`;
+
+/** Another process holds a lock: git found the lock file. */
+const HELD_LOCK = new RegExp(String.raw`${BEFORE_LOCK}(?:cannot lock ref '[^ :]+': )?Unable to create '.+\.lock': File exists\.?$`, 'u');
+const HELD_CONFIG = /^error: could not lock config file .+: File exists$/u;
+
+/** A refused ref includes a lost compare-and-swap, but not a file creation error. */
+const REFUSED_LOCK = new RegExp(String.raw`${BEFORE_LOCK}cannot lock ref(?:erences$| '[^ :]+'(?:$|: ))`, 'u');
+
+/** In another locale, look for the lock file, an empty line and git's advice. */
+const LOCK_PATH = /['«‘](?:[A-Za-z]:)?\/.*\.lock['»’]./u;
+
+/**
+ * Whether git says that it could not take a lock. Exit code 128 also covers a
+ * ref that git refused to lock; other codes count only for a lock file.
+ * @param {number|null} code
+ * @param {string} stderr
+ * @returns {boolean}
+ */
+function isLockFailure(code, stderr) {
+  if (code === null) {
+    return false;
+  }
+  // Git prints path names verbatim, including newlines. Only the first
+  // diagnostic after any warnings starts a message, even if a path itself
+  // contains a complete second "fatal:" line.
+  const diagnostic = stderr.replace(/^(?:warning: [^\n]*\n)+/u, '');
+  const [line, separator, advice] = diagnostic.split(/\r?\n/u, 3);
+  if (HELD_LOCK.test(line) || HELD_CONFIG.test(line)) {
+    return true;
+  }
+  if (/^(?:fatal|error): path /u.test(line) || line.includes('Unable to create ')) {
+    return false;
+  }
+  return (code === 128 && REFUSED_LOCK.test(line)) ||
+    (separator === '' && Boolean(advice) && LOCK_PATH.test(line));
+}
+
+/**
  * Classifies Git errors based on exit codes and stderr patterns.
  */
 export default class GitErrorClassifier {
@@ -57,12 +100,8 @@ export default class GitErrorClassifier {
       }
     }
 
-    // 2. Check for lock contention (Exit code 128 indicates state/lock issues)
-    // Use regex for more robust detection of lock files (index.lock or other .lock files)
-    const lockRegex = /\w+\.lock/;
-    const isLocked = code === 128 && (lockRegex.test(stderr) || stderr.includes('lock'));
-
-    if (isLocked) {
+    // 2. Check for lock contention, which another attempt can clear.
+    if (isLockFailure(code, stderr)) {
       return new GitRepositoryLockedError(`Git command failed: repository is locked`, operation, {
         args,
         stderr,

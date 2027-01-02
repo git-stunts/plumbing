@@ -2,6 +2,8 @@
  * @fileoverview Settles one child process under one deadline
  */
 
+import OutputEnding from './OutputEnding.js';
+
 /**
  * A child process is complete when it has exited and every output pipe it was
  * given has ended. Exit alone is not completion: a helper the child started can
@@ -25,13 +27,15 @@ export default class ProcessDeadline {
    * @param {Object} options
    * @param {Promise<{code: number|null, signal: string|null, error?: Error}>} options.exited
    *   The leader's exit. It must resolve, never reject.
-   * @param {Array<{drained: Promise<void>, stop: function(): void}>} options.outputs
+   * @param {string[]} options.args
+   * @param {{drained: Promise<void>, fail: function(Error): void}} options.stdout
+   * @param {{drained: Promise<void>, stop: function(): void}} options.stderr
    * @param {number} [options.timeout] - Milliseconds; absent or zero means no deadline.
    * @param {function(): void} options.onDeadline - Stops the process group.
    * @returns {Promise<{code: number|null, signal: string|null, error?: Error, timedOut: boolean}>}
    */
-  static async settle({ exited, outputs, timeout, onDeadline }) {
-    const completion = Promise.all([exited, ...outputs.map((output) => output.drained)]).then(
+  static async settle({ exited, args, stdout, stderr, timeout, onDeadline }) {
+    const completion = Promise.all([exited, stdout.drained, stderr.drained]).then(
       ([status]) => status
     );
     if (typeof timeout !== 'number' || timeout <= 0) {
@@ -49,13 +53,14 @@ export default class ProcessDeadline {
     }
 
     onDeadline();
-    for (const output of outputs) {
-      output.stop();
-    }
+    // An unfinished stdout is a prefix, but the stderr seen so far is
+    // still useful diagnostic text. Preserve a pipe that already ended.
+    stdout.fail(OutputEnding.deadline(args));
+    stderr.stop();
     // Stopping releases each pipe, so it closes however long a helper holds
     // its other end; waiting for that close is bounded, and leaves no pipe
     // still closing when the timeout is reported (git-stunts/plumbing#9).
-    const [killed] = await Promise.all([exited, ...outputs.map((output) => output.drained)]);
+    const [killed] = await Promise.all([exited, stdout.drained, stderr.drained]);
     return { ...killed, timedOut: true };
   }
 }
