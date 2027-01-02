@@ -6,6 +6,7 @@ import './GitBlob.test.js';
 import './Changelog.test.js';
 import './ErrorCatalog.test.js';
 import './DocumentedExamples.test.js';
+import './UpgradeGuide.test.js';
 import './EnvironmentOverrideSecurity.test.js';
 import './GitProtocolSessions.test.js';
 import './GitMktreeTransport.test.js';
