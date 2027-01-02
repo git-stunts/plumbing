@@ -8,13 +8,19 @@ const result = await ShellRunner.run({
   args: ['-c', 'exec sleep 100000'],
   timeout: 200,
 });
-for await (const _chunk of result.stdoutStream) {
-  // The stand-in prints nothing.
+let readError;
+try {
+  for await (const _chunk of result.stdoutStream) {
+    // The stand-in prints nothing.
+  }
+} catch (error) {
+  readError = { name: error.name, timedOut: error.details?.timedOut };
 }
 const completion = await result.exitPromise;
 console.log(
   JSON.stringify({
     timedOut: completion.timedOut,
+    readError,
     groupSignalError: completion.groupSignalError?.name ?? null,
   })
 );

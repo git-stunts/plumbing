@@ -80,6 +80,12 @@ export default class StoppableWebStream {
     this._release();
   }
 
+  /** Fail a pending or future read, then release the pipe even if the view already ended. */
+  fail(error) {
+    this._failView(error);
+    this._release();
+  }
+
   /** @private */
   _unreadBytes() {
     return this._readAheadBytes - (this._controller.desiredSize ?? 0);

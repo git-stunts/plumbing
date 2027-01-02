@@ -148,7 +148,9 @@ export default class BunShellRunner {
 
     const finished = ProcessDeadline.settle({
       exited,
-      outputs: [stdout, stderr],
+      args,
+      stdout,
+      stderr,
       timeout,
       onDeadline: () => {
         closeStdin();
@@ -221,7 +223,9 @@ export default class BunShellRunner {
 
     const exitPromise = ProcessDeadline.settle({
       exited: BunShellRunner._exited(child),
-      outputs: [stdout, stderr],
+      args,
+      stdout,
+      stderr,
       timeout,
       onDeadline: () => group.signal('SIGKILL'),
     }).then(async ({ code, signal, error, timedOut }) => {

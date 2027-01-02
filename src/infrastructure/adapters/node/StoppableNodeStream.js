@@ -3,6 +3,7 @@
  */
 
 import { PassThrough } from 'node:stream';
+import OutputEnding from '../../OutputEnding.js';
 import UnreadOutputLimitError from '../../../domain/errors/UnreadOutputLimitError.js';
 import { DEFAULT_MAX_BUFFER_SIZE } from '../../../ports/RunnerOptionsSchema.js';
 
@@ -57,9 +58,20 @@ export default class StoppableNodeStream {
     source.on('data', (chunk) => this._accept(chunk));
     source.once('end', () => this._endView());
     source.once('error', (error) => this._failView(error));
-    // A source destroyed without 'end' or 'error' still ends the view, so a
-    // reader is never left waiting on a pipe that has gone.
-    source.once('close', () => this._endView());
+    // A pipe may be destroyed before it emits 'end', including before we
+    // attach. Never turn that into a successful answer (plumbing#97).
+    const onClose = () => {
+      if (source.readableEnded) {
+        this._endView();
+      } else if (!this._viewEnded) {
+        this._failView(source.errored ?? OutputEnding.closedEarly());
+      }
+    };
+    if (source.closed || source.destroyed) {
+      onClose();
+    } else {
+      source.once('close', onClose);
+    }
     // A reader that leaves while the pipe is paused for it would hold the pipe
     // paused for good: 'drain' needs a reader (git-stunts/plumbing#35).
     // Streams on Node 20 do not emit 'removeListener', so the view's own
@@ -84,6 +96,12 @@ export default class StoppableNodeStream {
    */
   stop() {
     this._endView();
+    this._release();
+  }
+
+  /** Fail a pending or future read, then release the pipe even if the view already ended. */
+  fail(error) {
+    this._failView(error);
     this._release();
   }
 

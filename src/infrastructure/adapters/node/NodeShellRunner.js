@@ -110,7 +110,9 @@ export default class NodeShellRunner {
 
     const finished = ProcessDeadline.settle({
       exited,
-      outputs: [stdout, stderr],
+      args,
+      stdout,
+      stderr,
       timeout,
       onDeadline: () => {
         child.stdin.destroy();
@@ -235,7 +237,9 @@ export default class NodeShellRunner {
 
     const exitPromise = ProcessDeadline.settle({
       exited,
-      outputs: [stdout, stderr],
+      args,
+      stdout,
+      stderr,
       timeout,
       onDeadline: () => {
         child.stdin?.destroy();

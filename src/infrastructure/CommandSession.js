@@ -28,7 +28,9 @@ export default class CommandSession {
       async (result) => {
         this._settled = true;
         this._inputClosed = true;
-        if (this._terminated || result.timedOut) {
+        // The runner already failed unfinished stdout at the deadline. A
+        // destroy here can discard a complete answer still queued for reading.
+        if (this._terminated) {
           await this.stdout.destroy();
         }
         // Every reader of a session decides with `code`, so a number that the

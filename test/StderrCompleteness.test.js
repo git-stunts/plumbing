@@ -211,7 +211,14 @@ describe('the shared completion contract keeps late stderr', () => {
     });
     const stderrText = new BoundedTextCollector(4096).collect(output.stream);
     const settled = observe(
-      ProcessDeadline.settle({ exited, outputs: [output], timeout: 60_000, onDeadline: () => {} })
+      ProcessDeadline.settle({
+        exited,
+        args: ['log'],
+        stdout: { drained: Promise.resolve(), fail: () => {} },
+        stderr: output,
+        timeout: 60_000,
+        onDeadline: () => {},
+      })
     );
 
     exit({ code: 128, signal: null });
