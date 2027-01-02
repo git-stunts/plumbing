@@ -37,6 +37,8 @@ docker-compose run --rm node-test
 npm install @git-stunts/plumbing
 ```
 
+Moving from 2.x or 3.x? Follow the [4.x upgrade guide](UPGRADING.md).
+
 ## Checking a 4.x upgrade
 
 Run the read-only scanner from the root of the project you want to upgrade. The scanner ships with the 4.x package and requires Node 20 or later. To check a project before installing 4.x, use the script from a 4.x checkout and pass the path of the project in place of `.`.
