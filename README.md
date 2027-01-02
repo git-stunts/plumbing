@@ -102,6 +102,10 @@ const commitSha = await git.createCommitFromFiles({
 });
 ```
 
+`createCommitFromFiles()` requires at least one file. If `files` is missing,
+`null` or empty (including `[]` and `{}`), it rejects with a `ValidationError`
+that names `files` before any Git command runs.
+
 A tree entry path (a `files[].path` here, or the `path` of a `GitTreeEntry`) is non-empty and holds no newline and no NUL byte. `git mktree` reads one entry per line, so either byte could make git write an entry the caller never supplied; such a path is a `ValidationError` before any git runs, and `createCommitFromFiles()` checks every path before it writes any blob. A path that starts with `"` is written C-quoted, which git reads back to the same bytes, so it is stored as given rather than unquoted.
 
 ### Non-Mutating Prune Inspection
