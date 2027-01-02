@@ -30,6 +30,9 @@ const lowLevelSha = GitSha.from(shaStr.trim());
 
 ### 2. Build the Tree
 Create a tree object that maps filenames to the blobs created in step 1.
+To build the tree incrementally, import `GitTreeEntry` from
+`@git-stunts/plumbing` and pass an instance to `GitTree.addEntry()`.
+The method returns the resulting tree.
 
 ```javascript
 import { GitTree } from '@git-stunts/plumbing';
@@ -41,7 +44,13 @@ const treeSha = await repo.writeTree(tree);
 ```
 
 ### 3. Create the Commit
-Create a commit object that points to your tree. The message is the command's input; add `-p <parent>` to `args` for each parent.
+Create a commit object that points to your tree. To write it through the
+repository service, import `GitCommit` from `@git-stunts/plumbing`, construct
+the commit with the id from `writeTree()`, and pass it to `repo.writeCommit()`.
+The method returns the new commit id as a `GitSha`.
+
+When calling `git commit-tree` directly, pass the message as input and add
+`-p <parent>` to `args` for each parent.
 
 ```javascript
 const commitSha = await plumbing.execute({

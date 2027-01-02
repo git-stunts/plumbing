@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Export `GitCommit` and `GitTreeEntry` from `@git-stunts/plumbing` so callers can pass instances to `writeCommit()` and `GitTree.addEntry()` (git-stunts/plumbing#113).
 - The [4.x upgrade guide](UPGRADING.md) walks 2.x and 3.x consumers through the scanner findings and 4.0.0 behavior changes, with a lazy stream example and dependency resolution guidance (#74).
 - `scripts/check-upgrade-4.js` reports likely 4.x upgrade hazards in a consumer checkout, with file, line and remedy. Pass `--json` for one JSON object per finding (#73).
 - The [error catalog](docs/ERROR_CATALOG.md) documents every exported error class, with recovery and retry guidance. The test suite checks the catalog against the package exports (#64).
