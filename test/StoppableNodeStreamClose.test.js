@@ -20,6 +20,64 @@ describe('StoppableNodeStream', () => {
     await view.drained;
   });
 
+  for (const wrapped of [false, true]) {
+    it(`fails a pending read on silent destroy (through view: ${wrapped})`, async () => {
+      const source = new PassThrough({ emitClose: false });
+      const view = wrapped ? new StoppableNodeStream(source) : null;
+      const reader = new GitStream(view?.stream ?? source).getReader();
+      source.write('prefix');
+      expect(String((await reader.read()).value)).toBe('prefix');
+      const next = reader.read();
+      source.destroy();
+
+      await expect(next).rejects.toMatchObject(EARLY);
+      if (view) {
+        await view.drained;
+      }
+    });
+
+    it(`preserves the source error without close (through view: ${wrapped})`, async () => {
+      const source = new PassThrough({ emitClose: false });
+      const view = wrapped ? new StoppableNodeStream(source) : null;
+      const next = new GitStream(view?.stream ?? source).getReader().read();
+      const cause = new Error('pipe broke');
+      source.destroy(cause);
+
+      await expect(next).rejects.toBe(cause);
+      if (view) {
+        await view.drained;
+      }
+    });
+
+    it(`reads every byte of a normal end without close (through view: ${wrapped})`, async () => {
+      const source = new PassThrough({ emitClose: false });
+      const view = wrapped ? new StoppableNodeStream(source) : null;
+      const reader = new GitStream(view?.stream ?? source).getReader();
+      source.end('whole');
+
+      expect(String((await reader.read()).value)).toBe('whole');
+      expect((await reader.read()).done).toBe(true);
+      if (view) {
+        await view.drained;
+      }
+    });
+
+    it(`keeps an intentional stop clean without close (through view: ${wrapped})`, async () => {
+      const source = new PassThrough({ emitClose: false });
+      const view = wrapped ? new StoppableNodeStream(source) : null;
+      const output = new GitStream(view?.stream ?? source);
+      const next = output.getReader().read();
+      if (view) {
+        view.stop();
+        await view.drained;
+      } else {
+        await output.destroy();
+      }
+
+      expect((await next).done).toBe(true);
+    });
+  }
+
   it('fails the first read of a view opened after its source closed early', async () => {
     const source = new PassThrough();
     const closed = new Promise((resolve) => source.once('close', resolve));

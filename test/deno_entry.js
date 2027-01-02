@@ -28,6 +28,7 @@ import './SessionRunnerResultSchema.test.js';
 import './NodeSessionLifecycle.test.js';
 import './NodeProcessGroupSignals.test.js';
 import './NodeViewReaderDetach.test.js';
+import './StoppableNodeStreamClose.test.js';
 import './DenoSignalHost.test.js';
 import './SignalHandlerDeclaration.test.js';
 import './ProcessGroupDeadline.test.js';

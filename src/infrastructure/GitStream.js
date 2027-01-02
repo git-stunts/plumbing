@@ -4,6 +4,7 @@
 
 import { DEFAULT_MAX_BUFFER_SIZE } from '../ports/RunnerOptionsSchema.js';
 import OutputEnding from './OutputEnding.js';
+import { nodeChunks } from './adapters/node/NodeReadable.js';
 
 const ENCODER = new TextEncoder();
 
@@ -49,7 +50,7 @@ export default class GitStream {
   async *#nodeChunks() {
     const source = this._stream;
     try {
-      yield* source;
+      yield* nodeChunks(source);
     } catch (error) {
       if (source.errored) {
         throw source.errored;
