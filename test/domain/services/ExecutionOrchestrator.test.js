@@ -22,7 +22,7 @@ describe('ExecutionOrchestrator', () => {
       attempts++;
       return { 
         stdout: '', 
-        result: { code: 128, stderr: "fatal: Unable to create '/repo/.git/index.lock': File exists." } 
+        result: { code: 128, stderr: "fatal: Unable to create '/repo/.git/index.lock': File exists." }
       };
     };
 

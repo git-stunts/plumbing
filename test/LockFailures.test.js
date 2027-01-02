@@ -63,6 +63,10 @@ describe('a failure of real git', () => {
     'yarn.lock',
     "x: Unable to create '/x.lock': File exists.",
     "x: cannot lock ref 'refs/heads/x'",
+    '/foo.lock\n\nbar',
+    "/foo.lock' missing\n\nAnother git process",
+    "foo\nfatal: cannot lock ref 'x'\nbar",
+    "foo\nfatal: Unable to create '/x.lock': File exists.\nbar",
     'other.txt',
   ]) {
     it(`runs one time for a path that does not exist: ${name}`, async () => {
@@ -121,6 +125,7 @@ describe('the messages of git about a lock', () => {
       "warning: something else\nfatal: Unable to create '/r/.git/shallow.lock': File exists.\n\nAnother git process",
       "fatal: prepare: cannot lock ref 'refs/heads/a': Unable to create '/r/.git/refs/heads/a.lock': File exists.\n",
       'error: could not lock config file .git/config: File exists\nfatal: could not set a',
+      "fatal: cannot lock ref 'refs/heads/a'",
       "fatal: update_ref failed for ref 'refs/heads/z': cannot lock references\n",
       // Another language: the lock file, an empty line, and the advice of git.
       "Schwerwiegend: Konnte '/r/.git/index.lock' nicht erstellen: Datei existiert.\n\nEin anderer Git-Prozess",
@@ -133,6 +138,8 @@ describe('the messages of git about a lock', () => {
   it('does not read a lock from another failure', () => {
     for (const stderr of [
       "fatal: Unable to create '/r/.git/index.lock': Permission denied",
+      "fatal: update_ref failed for ref 'refs/heads/topic': cannot lock ref 'refs/heads/topic': Unable to create '/r/.git/refs/heads/topic.lock': Permission denied",
+      "error: cannot lock ref 'refs/heads/topic': Unable to create '/r/.git/refs/heads/topic.lock': No space left on device",
       "fatal: could not open '/r/yarn.lock' for reading: No such file or directory",
       'fatal: cannot remove a locked working tree;\nuse remove -f -f',
       'fatal: remote blocked the push',

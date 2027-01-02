@@ -16,16 +16,14 @@ import PlumbingErrorCode from '../errors/PlumbingErrorCode.js';
 const BEFORE_LOCK = String.raw`^(?:fatal|error): (?:update_ref failed for ref '[^ :]+': |\w+: )?`;
 
 /** Another process holds a lock: git found the lock file. */
-const HELD_LOCK = [
-  new RegExp(String.raw`${BEFORE_LOCK}(?:cannot lock ref '[^ :]+': )?Unable to create '.+\.lock': File exists\.?$`, 'mu'),
-  /^error: could not lock config file .+: File exists$/mu,
-  // Another language: the absolute path of the lock file, an empty line, and
-  // the advice of git about another process.
-  /(?:^|[^\w./-])(?:[A-Za-z]:)?\/.*\.lock(?![\w./-]).*\n\n./mu,
-];
+const HELD_LOCK = new RegExp(String.raw`${BEFORE_LOCK}(?:cannot lock ref '[^ :]+': )?Unable to create '.+\.lock': File exists\.?$`, 'u');
+const HELD_CONFIG = /^error: could not lock config file .+: File exists$/u;
 
-/** git could not lock a ref, also because the ref is not at the expected value. */
-const REFUSED_LOCK = new RegExp(String.raw`${BEFORE_LOCK}cannot lock ref(?:erences$| ')`, 'mu');
+/** A refused ref includes a lost compare-and-swap, but not a file creation error. */
+const REFUSED_LOCK = new RegExp(String.raw`${BEFORE_LOCK}cannot lock ref(?:erences$| '[^ :]+'(?:$|: ))`, 'u');
+
+/** In another locale, look for the lock file, an empty line and git's advice. */
+const LOCK_PATH = /['«‘](?:[A-Za-z]:)?\/.*\.lock['»’]./u;
 
 /**
  * Whether git says that it could not take a lock. Exit code 128 also covers a
@@ -38,7 +36,19 @@ function isLockFailure(code, stderr) {
   if (code === null) {
     return false;
   }
-  return HELD_LOCK.some((message) => message.test(stderr)) || (code === 128 && REFUSED_LOCK.test(stderr));
+  // Git prints path names verbatim, including newlines. Only the first
+  // diagnostic after any warnings starts a message, even if a path itself
+  // contains a complete second "fatal:" line.
+  const diagnostic = stderr.replace(/^(?:warning: [^\n]*\n)+/u, '');
+  const [line, separator, advice] = diagnostic.split(/\r?\n/u, 3);
+  if (HELD_LOCK.test(line) || HELD_CONFIG.test(line)) {
+    return true;
+  }
+  if (/^(?:fatal|error): path /u.test(line) || line.includes('Unable to create ')) {
+    return false;
+  }
+  return (code === 128 && REFUSED_LOCK.test(line)) ||
+    (separator === '' && Boolean(advice) && LOCK_PATH.test(line));
 }
 
 /**
