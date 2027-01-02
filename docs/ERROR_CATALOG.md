@@ -137,7 +137,9 @@ that already exists or Git refusing a guarded ref update.
 
 ### What remains trustworthy
 
-`details.stderr` and `details.code` describe the attempt that Git refused.
+Read `details.stderr` for Git's diagnostic. Both `error.code` and
+`error.details.code` contain `GIT_REPOSITORY_LOCKED`. The error constructor
+replaces the numeric Git exit status in `details.code` with that classification.
 The losing guarded update did not publish its requested ref value. Another
 writer may already have changed the ref again.
 
@@ -147,7 +149,8 @@ Retrying can succeed after contention clears. `execute()` retries classified
 lock failures within its attempt and time limits. If a guarded update lost
 a race, read the ref again and recompute the update against its current value
 before retrying. A lock error thrown directly by a custom runner reaches the
-caller without an automatic retry. See [handling repository locks](RECIPES.md#handling-repository-locks).
+caller without an automatic retry. See the repository-lock guidance in
+[Recipes](RECIPES.md).
 
 ### Related errors
 

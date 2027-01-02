@@ -101,6 +101,25 @@ describe('the read-only 4.x upgrade check', () => {
     });
   }
 
+  it('checks what receives the member access before treating a promise as handled', () => {
+    const dir = project({
+      'use.ts': [
+        'async function load() { return GitPlumbing.createDefault().execute(cmd); }',
+        'await GitPlumbing.createDefault().execute(cmd);',
+        'const run = () => GitPlumbing.createDefault()?.execute(cmd);',
+        'const git = flag ? GitPlumbing.createDefault() : fallback;',
+        'await (GitPlumbing.createDefault())["execute"](cmd);',
+        '(await GitPlumbing.createDefault()).execute(cmd);',
+        'const later = () => GitPlumbing.createDefault();',
+        'await GitPlumbing.createDefault().then(use);',
+        'class Factory { static createDefault(): Promise<GitPlumbing> { return load(); } }',
+      ].join('\n'),
+    });
+    expect(findings(dir).map(({ line, hazard }) => [line, hazard])).toEqual(
+      [1, 2, 3, 4, 5].map((line) => [line, 'unawaited-default'])
+    );
+  });
+
   it('reports a 3.x range beside a consumer and leaves 4.x alone', () => {
     const dir = project({
       'package.json': manifest('^3.1.0', { '@git-stunts/git-cas': '^8' }),

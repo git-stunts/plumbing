@@ -98,12 +98,17 @@ function checkFactory({ words, pairs }, index, declaration, report) {
     first--;
     last++;
   }
-  if (
-    ['await', 'return', '=>', 'function'].includes(words[first - 1]) ||
-    ['{', ':'].includes(words[last + 1])
-  )
-    return;
-  if (['.', '?.'].includes(words[last + 1]) && words[last + 2] === 'then') return;
+  const next = words[last + 1];
+  const member = next === '.' || next === '?.';
+  // Member access binds before await. Only a call on the promise itself can
+  // handle it here. In (await createDefault()).execute() the next token is ).
+  if (member && words[last + 2] === 'then' && words[last + 3] === '(') return;
+  if (!member && next !== '[' && next !== '(') {
+    if (['await', 'return', '=>', 'function'].includes(words[first - 1])) return;
+    if (next === '{') return;
+    // An annotated method has no receiver. A colon can also end a ternary arm.
+    if (next === ':' && first === index && words[first - 1] !== '?') return;
+  }
   report(
     index,
     'unawaited-default',
