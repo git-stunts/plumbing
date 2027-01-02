@@ -37,6 +37,30 @@ docker-compose run --rm node-test
 npm install @git-stunts/plumbing
 ```
 
+## Checking a 4.x upgrade
+
+Run the read-only scanner from the root of the project you want to upgrade. The scanner ships with the 4.x package and requires Node 20 or later. To check a project before installing 4.x, use the script from a 4.x checkout and pass the path of the project in place of `.`.
+
+```sh
+node node_modules/@git-stunts/plumbing/scripts/check-upgrade-4.js .
+node node_modules/@git-stunts/plumbing/scripts/check-upgrade-4.js --json .
+```
+
+Each line gives `path:line: hazard: remedy`. With `--json`, each line is an object with `file`, `line`, `hazard` and `message`. Exit status 0 means no finding, 1 means at least one finding and 2 means invalid arguments or a read error, including a malformed manifest.
+
+| Hazard | What to check |
+| --- | --- |
+| `unawaited-default` | Since 3.0, `createDefault()` returns a promise. Await it, return it or use `.then()`. |
+| `sync-declaration` | A handwritten declaration can hide that promise. Check the return type in your type shim. |
+| `missing-runner` | The constructor needs a `runner`. Supply one or use the asynchronous factory. |
+| `fixed-id-width` | Check whether a 40-digit literal, a quantifier or a length check assumes a SHA-1 Git id. SHA-256 ids are longer. |
+| `timeout-retry` | The same call occurs in a timeout handler. The operation may already have taken effect. Do not retry a timeout. |
+| `unread-stream` | A function returns or stores a stream without an apparent reader. Start consuming it promptly to avoid the unread output limit. |
+| `error-instanceof` | Class identity differs across copies. Use `isPlumbingError(err, code)` and see [Recognising Errors](#-recognising-errors) for older versions. |
+| `plumbing-range` | A range excludes 4.x alongside git-cas or git-warp, or two manifests have disjoint ranges. Check `npm ls @git-stunts/plumbing --all` before aligning versions. |
+
+The scanner checks JavaScript, TypeScript and `package.json` files. It skips symbolic links, version-control directories, common build outputs and `node_modules`. It never runs your code. Review each suggestion. The checks use patterns, so aliases, options held in variables, readers in another function and fixtures can lead to missed or extra matches. The range check approximates common npm ranges with stable versions and skips unevaluable tags, aliases and file references. It does not resolve a lockfile.
+
 ## 🛠️ Quick Start
 
 ### Async Initialization
