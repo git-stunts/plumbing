@@ -2,5 +2,6 @@ node_modules
 .git
 .crush
 scripts
+!scripts/check-upgrade-4.js
 docker-compose.yml
 Dockerfile.*
