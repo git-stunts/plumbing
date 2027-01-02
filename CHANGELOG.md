@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2027-01-02
+
+Start with the [upgrade guide](UPGRADING.md). Run the included scanner before changing a 2.x or 3.x application. The final release includes both candidates below and the following fixes and additions since rc.2.
+
 ### Added
 
 - Export `GitCommit` and `GitTreeEntry` from `@git-stunts/plumbing` so callers can pass instances to `writeCommit()` and `GitTree.addEntry()` (git-stunts/plumbing#113).
@@ -36,17 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `writeTree()` reads and validates each entry's mode and object id once when it builds `git mktree` input. An invalid mode or malformed id set after construction raises `ValidationError` before any Git process starts. The same id is checked against the repository's object format before `git mktree` runs. The entry type comes from the validated mode, including `commit` for gitlinks (git-stunts/plumbing#95).
 
-## [4.0.0-rc.2] - 2026-12-29
+### [4.0.0-rc.2] - 2026-12-29
 
 The second release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change what a timeout and the retry budget do to a command's outcome, what `execute()` and `executeStream()` do with a `timeout` key, how an error from another copy of plumbing is handled, and how an empty object-format answer is read. The open issues of the `v4.0.0` milestone land before 4.0.0 final.
 
-### Added
+#### Added
 
 - **Stable error codes, recognised across package copies**: every plumbing error now carries a stable string `code` naming its class (`GIT_PLUMBING_ERROR`, `GIT_OBJECT_MISSING`, `GIT_REPOSITORY_LOCKED`, `GIT_PROTOCOL_ERROR`, `INVALID_ARGUMENT`, `INVALID_GIT_OBJECT_TYPE`, `PROHIBITED_FLAG`, `VALIDATION_ERROR`, `UNSUPPORTED_CAPABILITY`, `UNREAD_OUTPUT_LIMIT_EXCEEDED`, `SESSION_TERMINATED`), listed in the frozen `PlumbingErrorCode` map, and a brand under `Symbol.for('@git-stunts/plumbing/error')`. The new `isPlumbingError(err, code?)` checks the brand and the code, never the prototype chain, so it recognises an error from a different installed copy of plumbing 4.0.0 or later, where `instanceof` fails; copies before 4.0.0 set no brand. A code argument that is not a string matches nothing, and it never throws. A consumer subclass keeps a `code` it defines on its prototype. Both are exported from `@git-stunts/plumbing` and `@git-stunts/plumbing/errors`. Codes are part of the public contract and are never renamed or reused. `details.code` keeps its current value, and `instanceof` still works within one copy (git-stunts/plumbing#70).
 - **The object-format read, for runner authors**: `docs/CUSTOM_RUNNERS.md` explains the `git rev-parse --show-object-format` calls a custom runner receives from `updateRef()`, `writeTree()`, `writeCommit()`, `changedFiles()` and merge-tree sessions, which answers are accepted, read as `sha1` or refused, and that a refused answer is not remembered (git-stunts/plumbing#89).
 - **A deadline per call**: `execute()` and `executeStream()` accept `timeout`, the deadline of the git process in milliseconds. `execute()` gives it to every attempt, and it is separate from `retryPolicy.totalTimeout`, which decides only whether another attempt may start. Without it the deadline stays 120,000 ms. A value that is not an integer from 1 to 2,147,483,647, the longest a JavaScript timer can wait, is an `InvalidArgumentError`, and no process starts. A long command such as `git repack` can now have more time without a custom runner (git-stunts/plumbing#103).
 
-### Changed
+#### Changed
 
 - The GitHub issue templates match the current canonical Taskalisk text. The fixed `# <Type>` heading, the execution prompt and the numbered sections are gone: each card now opens with Outcome, Scope, Out of scope, Prerequisites, Safe intermediate state and Acceptance, and ends with Risks and Definition of Done. The Bug, Feature and Task cards also have Contracts touched and Docs and changelog before Risks. The `issue-dag/2` frontmatter block and the template labels are unchanged; the Bug template's `about` text now says "No Approach" instead of "No Proposed Solution". Only `.id` is local. This doesn't affect the published package.
 
@@ -57,7 +61,7 @@ The second release candidate for 4.0.0, published under the npm `next` tag (`npm
 - **`changedFiles()` refuses a `timeout` above 2,147,483,647 before it runs git**: the refusal is now an `InvalidArgumentError` (`timeout must be at most 2147483647`), the same rule as the new option of `execute()` and `executeStream()`. It used to come from the session's option schema, as a plain `GitPlumbingError`, after `changedFiles()` had already run several git commands (git-stunts/plumbing#103).
 - **BREAKING** **`executeWithStatus()` rejects when the command timed out**: it returned the partial output, with status 0 when a custom runner reported `code: 0`, or with the kill's exit code (1 on Node, 137 on Bun and Deno) from the built-in runners, and nothing said that the command had been stopped. It now rejects with the error `execute()` raises: `Git command timed out (code …)`, `details.timedOut: true`, and the partial output in `details.stdout`. A command that completes still returns its output and its status, zero or not. A caller that read a nonzero status as an answer now gets an error for a timeout, so handle `details.timedOut`. `changedFiles()` therefore no longer reports an object as missing (`GIT_OBJECT_MISSING`) when the check for it timed out, and `openMergeTreeSession()` no longer takes a repository for a full clone when that check timed out (git-stunts/plumbing#105).
 
-### Fixed
+#### Fixed
 
 - **Gitlink entries in written trees**: `GitTree.toMktreeFormat()` takes each entry's type from its mode, so a mode-`160000` gitlink (a submodule commit) is written as `160000 commit <id>\t<path>`, not `blob`. `GitPersistenceService.writeTree()` can now write a tree that holds a gitlink entry, in SHA-1 and SHA-256 repositories; before, `git mktree` refused it with `object type (blob) doesn't match mode type (commit)`. This writes the tree entry only: plumbing does not write `.gitmodules`, and it does not clone, fetch or update submodules. Every other tree is written as before (git-stunts/plumbing#46).
 - The `UnsupportedCapabilityError` that refuses an object format plumbing does not know now names git's answer, quoted, as in `The repository's object format is "sha3"; updateRef supports sha1 and sha256 repositories`, and says `The repository's object format answer was empty` for an empty answer, where it used to read `object format is ;`. The error's `details.objectFormat` still holds the format value used for the refusal (git-stunts/plumbing#88).
@@ -65,15 +69,15 @@ The second release candidate for 4.0.0, published under the npm `next` tag (`npm
 - **A timeout reported with exit code 0 is a timeout**: when a custom runner resolved with `timedOut: true` and `code: 0`, `execute()` returned the partial output as success. It now rejects with `Git command timed out (code 0)` and `details.timedOut: true`, whatever the exit code, and keeps the partial output in `details.stdout`. The built-in Node, Bun and Deno runners already report a nonzero code with a timeout, so nothing changes for them (git-stunts/plumbing#98).
 - **Documented examples use what the package has**: the README quick start and eight more examples in `GUIDE.md` and `ADVANCED_GUIDE.md` called `execute()`, `executeStream()` or a session method on the result of `createRepository()`, or on an object the guide had not made. That result is a `GitRepositoryService`, which has none of them, so a copied example failed with `TypeError: git.execute is not a function`. They now use the instance from `createDefault()`. The examples in `docs/RECIPES.md` and `docs/COMMIT_LIFECYCLE.md` called the async factories without `await` and imported `GitCommit` and `GitTreeEntry`, which the package does not export; they now await the factories, give `GitTree` plain entries and write the commit with `git commit-tree`. The streaming examples in `ADVANCED_GUIDE.md` and `docs/RECIPES.md` check `timedOut`. A test reads the README, both guides and three documents in `docs/` as text. It checks that names imported from the package are exported, and that exported names are imported somewhere earlier in the same document; that the factories, and async calls whose result is assigned, are awaited; that methods exist on the objects the examples make with a factory or `new`; and that options written in a call are ones a destructured first parameter accepts. It does not run the examples, and does not check values, factory options, or an unawaited call whose result is dropped (git-stunts/plumbing#106).
 
-### Security
+#### Security
 
 - **Tree entry paths can no longer add, cut or unquote `git mktree` entries**: `git mktree` reads one entry per line, so a newline in a caller-supplied path such as `"a\n160000 commit <id>\tsmuggled"` ended its line early and wrote an entry the caller never supplied, and a NUL byte cut the name git kept. A tree entry path holding a newline or a NUL byte is now a `ValidationError`, from `GitTreeEntry`, `GitTree`, `GitTreeBuilder` and `createCommitFromFiles()`, before any git runs. `writeTree()` reads and checks every path once more as it serializes the tree and writes the value it checked, so a path changed in an entry after it was built is refused too, and `createCommitFromFiles()` checks every file path before it writes any blob. git also C-unquoted a path that starts with `"` and dropped anything after the closing quote, so `"x"` was stored as `x`, `"\056git"` as `.git`, `"same"` beside `same` as a duplicate entry, and a lone `"` was refused; such a path is now written C-quoted, so git stores it byte for byte. Every path that was accepted before and holds neither byte is still accepted. A path holding an unpaired UTF-16 surrogate is still written as U+FFFD, as before. Releases v2.7.0 through 4.0.0-rc.1 are affected; to check trees already written from untrusted names, compare `git ls-tree -z` with the names supplied, or run `git fsck --strict`, which reports `.git` entries and duplicate entries (git-stunts/plumbing#84).
 
-## [4.0.0-rc.1] - 2026-12-01
+### [4.0.0-rc.1] - 2026-12-01
 
 The first release candidate for 4.0.0, published under the npm `next` tag (`npm install @git-stunts/plumbing@next`). The entries marked **BREAKING** change how a command or session completes, what a timeout reports, and which object ids are accepted. Before 4.0.0 final, the `v4.0.0` milestone also lands git-stunts/plumbing#46, #47, #48 and #64.
 
-### Added
+#### Added
 
 - **Declaring a signal handler plumbing cannot see**: `declareSignalHandler(signal)` declares that the application handles `SIGINT`, `SIGTERM` or `SIGHUP` itself, for a listener plumbing cannot see, such as one a Deno application added before plumbing was loaded. While the declaration stands, plumbing passes the signal on to running commands but neither raises it again nor, on Deno, exits the process. It returns a function that withdraws the declaration; withdrawing twice is harmless. Any other signal throws `InvalidArgumentError`. Declarations are shared by every copy of plumbing in the process (git-stunts/plumbing#35).
 - **Typed changed-files read**: `changedFiles({ base, head, renames, attributesFrom })`
@@ -173,7 +177,7 @@ The first release candidate for 4.0.0, published under the npm `next` tag (`npm 
   `repack` is in the static allowlist, so callers do not need
   `CommandSanitizer.allow()` (git-stunts/plumbing#26).
 
-### Fixed
+#### Fixed
 
 - **Deadlines stop the whole process group**: The Node, Bun, and Deno runners
   start each command as the leader of a new process group. At the deadline of
@@ -218,7 +222,7 @@ The first release candidate for 4.0.0, published under the npm `next` tag (`npm 
   after the command completed, its id is never signalled again, so a reused
   pid is never signalled; `terminate()` after a deadline does nothing.
 
-### Changed
+#### Changed
 
 - Prerelease versions (any version with a `-`) publish to npm under the `next` dist-tag and as GitHub prereleases, so `npm install @git-stunts/plumbing` keeps resolving to the latest stable release.
 - The repository's GitHub issue forms are the Taskalisk templates (Bug, Feature, Task, Decision, Research, Investigation, Spike), each opening with an `issue-dag/2` frontmatter block. This doesn't affect the published package.
@@ -274,7 +278,7 @@ The first release candidate for 4.0.0, published under the npm `next` tag (`npm 
   so they pass in a checkout whose path contains a space or other
   percent-encoded character.
 
-### Security
+#### Security
 
 - Developer-tool dependencies are updated so a complete `npm audit` (all
   dependency groups, default threshold, no ignore list) reports no findings:

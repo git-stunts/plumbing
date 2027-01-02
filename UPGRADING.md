@@ -206,4 +206,4 @@ For older pnpm installations that read settings from `package.json`, the equival
 
 Reinstall with your package manager and review the updated lockfile. For an npm installation, `npm ls @git-stunts/plumbing` should show a single 4.x version, with shared instances marked `deduped`. For Yarn or pnpm, use `yarn why @git-stunts/plumbing` or `pnpm why @git-stunts/plumbing` and confirm the same resolution. Remove the temporary setting once compatible downstream ranges resolve to one copy.
 
-See the changelog for the [4.0.0-rc.1 changes](https://github.com/git-stunts/plumbing/blob/main/CHANGELOG.md#400-rc1---2026-12-01), [4.0.0-rc.2 changes](https://github.com/git-stunts/plumbing/blob/main/CHANGELOG.md#400-rc2---2026-12-29) and [changes since rc.2](https://github.com/git-stunts/plumbing/blob/main/CHANGELOG.md#unreleased).
+See the changelog for the [4.0.0-rc.1 changes](https://github.com/git-stunts/plumbing/blob/main/CHANGELOG.md#400-rc1---2026-12-01), [4.0.0-rc.2 changes](https://github.com/git-stunts/plumbing/blob/main/CHANGELOG.md#400-rc2---2026-12-29) and [changes since rc.2](https://github.com/git-stunts/plumbing/blob/main/CHANGELOG.md#400---2027-01-02).

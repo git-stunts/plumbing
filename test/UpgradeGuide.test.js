@@ -42,7 +42,7 @@ function example(heading, language = 'javascript') {
 
 describe('the 4.x upgrade guide', () => {
   it('has one migration section for each breaking entry in 4.0.0-rc.1', () => {
-    const rc1 = changelog.split('## [4.0.0-rc.1]')[1].split(/^## /mu)[0];
+    const rc1 = changelog.split(/^### \[4\.0\.0-rc\.1\]/mu)[1].split(/^## /mu)[0];
     const entries = [...rc1.matchAll(/^- \*\*BREAKING\*\*: (.+)/gmu)].map(([, entry]) => entry);
     expect(entries).toHaveLength(breakingChanges.length);
     for (const [prefix, heading] of breakingChanges) {
