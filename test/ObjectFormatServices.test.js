@@ -12,9 +12,11 @@ import GitPlumbing, {
 } from '../index.js';
 import GitCommit from '../src/domain/entities/GitCommit.js';
 import GitTreeEntry from '../src/domain/entities/GitTreeEntry.js';
+import GitFileMode from '../src/domain/value-objects/GitFileMode.js';
 import GitSignature from '../src/domain/value-objects/GitSignature.js';
 import GitObjectMissingError from '../src/domain/errors/GitObjectMissingError.js';
 import InvalidArgumentError from '../src/domain/errors/InvalidArgumentError.js';
+import ValidationError from '../src/domain/errors/ValidationError.js';
 
 // Medium: real git on a fresh bare repository per test (git-stunts/plumbing#34).
 //
@@ -201,6 +203,72 @@ describe('object formats in the typed services', () => {
       expect(commit.format).toBe('sha256');
       expect(gitOutside(repoPath, ['rev-parse', 'refs/heads/main']).stdout).toBe(commit.toString());
       expect(gitOutside(repoPath, ['cat-file', '-p', `${commit}:f.txt`]).stdout).toBe('content');
+    });
+  });
+
+  for (const format of ['sha1', 'sha256']) describe(`writeTree entry snapshots in ${format}`, () => {
+    for (const [field, value] of [['mode', '100600'], ['sha', null]]) {
+      it(`refuses an invalid ${field} set after construction before starting git`, async () => {
+        const { git, calls } = await repository(format);
+        const persistence = new GitPersistenceService({ plumbing: git });
+        const id = format === 'sha1' ? SHA1_ID : SHA256_ID;
+        const entry = new GitTreeEntry({ mode: '160000', sha: id, path: 'sub' });
+        const tree = new GitTree(null, [entry]);
+        entry[field] = value;
+
+        await expect(persistence.writeTree(tree)).rejects.toBeInstanceOf(ValidationError);
+        expect(calls).toEqual([]);
+      });
+    }
+
+    it('refuses a mutated id of the other format before mktree runs', async () => {
+      const { git, calls } = await repository(format);
+      const persistence = new GitPersistenceService({ plumbing: git });
+      const id = format === 'sha1' ? SHA1_ID : SHA256_ID;
+      const otherId = format === 'sha1' ? SHA256_ID : SHA1_ID;
+      const entry = new GitTreeEntry({ mode: '160000', sha: id, path: 'sub' });
+      const tree = new GitTree(null, [entry]);
+      entry.sha = GitSha.from(otherId);
+
+      const failure = persistence.writeTree(tree);
+      await expect(failure).rejects.toBeInstanceOf(InvalidArgumentError);
+      await expect(failure).rejects.toThrow(BOTH_FORMATS);
+      expect(formatReads(calls)).toBe(1);
+      expect(ran(calls, 'mktree')).toBe(false);
+    });
+
+    it('reads the mode once and uses it for both the mode and the type', async () => {
+      const { git, repoPath } = await repository(format);
+      const persistence = new GitPersistenceService({ plumbing: git });
+      const id = format === 'sha1' ? SHA1_ID : SHA256_ID;
+      const entry = new GitTreeEntry({ mode: '160000', sha: id, path: 'sub' });
+      const tree = new GitTree(null, [entry]);
+      const mode = entry.mode;
+      const nextMode = new GitFileMode(GitFileMode.REGULAR);
+      let reads = 0;
+      Object.defineProperty(entry, 'mode', { get: () => (reads++ === 0 ? mode : nextMode) });
+
+      const sha = await persistence.writeTree(tree);
+
+      expect(reads).toBe(1);
+      expect(gitOutside(repoPath, ['ls-tree', sha.toString()]).stdout).toBe(`160000 commit ${id}\tsub`);
+    });
+
+    it('reads the id once and writes the id it checked', async () => {
+      const { git, repoPath } = await repository(format);
+      const persistence = new GitPersistenceService({ plumbing: git });
+      const id = format === 'sha1' ? SHA1_ID : SHA256_ID;
+      const nextId = GitSha.from('c'.repeat(id.length));
+      const entry = new GitTreeEntry({ mode: '160000', sha: id, path: 'sub' });
+      const tree = new GitTree(null, [entry]);
+      const objectId = entry.sha;
+      let reads = 0;
+      Object.defineProperty(entry, 'sha', { get: () => (reads++ === 0 ? objectId : nextId) });
+
+      const sha = await persistence.writeTree(tree);
+
+      expect(reads).toBe(1);
+      expect(gitOutside(repoPath, ['ls-tree', sha.toString()]).stdout).toBe(`160000 commit ${id}\tsub`);
     });
   });
 
