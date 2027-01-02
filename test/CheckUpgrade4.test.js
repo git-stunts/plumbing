@@ -112,6 +112,7 @@ describe('the read-only 4.x upgrade check', () => {
         '(await GitPlumbing.createDefault()).execute(cmd);',
         'const later = () => GitPlumbing.createDefault();',
         'await GitPlumbing.createDefault().then(use);',
+        'const ready = GitPlumbing.createDefault().then<GitPlumbing>(use);',
         'class Factory { static createDefault(): Promise<GitPlumbing> { return load(); } }',
       ].join('\n'),
     });

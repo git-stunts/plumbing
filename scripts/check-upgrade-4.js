@@ -102,7 +102,9 @@ function checkFactory({ words, pairs }, index, declaration, report) {
   const member = next === '.' || next === '?.';
   // Member access binds before await. Only a call on the promise itself can
   // handle it here. In (await createDefault()).execute() the next token is ).
-  if (member && words[last + 2] === 'then' && words[last + 3] === '(') return;
+  if (member && words[last + 2] === 'then' && words[skipTypeArgs(words, last + 3)] === '(') {
+    return;
+  }
   if (!member && next !== '[' && next !== '(') {
     if (['await', 'return', '=>', 'function'].includes(words[first - 1])) return;
     if (next === '{') return;
