@@ -2,6 +2,12 @@
 
 `@git-stunts/plumbing` is built on a Hexagonal Architecture, which means the core logic is decoupled from the infrastructure that actually executes Git commands. This allows you to provide a custom runner for non-standard environments.
 
+A runner can throw a Plumbing error for a specific failure. For one-shot
+command execution, Plumbing passes recognized Plumbing errors through and
+wraps other thrown errors in `GitPlumbingError`. Use the
+[error catalog](ERROR_CATALOG.md) for the meaning and retry behavior of each
+class. Report Git's ordinary completion through the result contract below.
+
 ## The CommandRunner Contract
 
 A custom runner is a class that implements a `run` method. This method is the primary port for shell execution.

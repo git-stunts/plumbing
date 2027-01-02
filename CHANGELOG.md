@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `scripts/check-upgrade-4.js` reports likely 4.x upgrade hazards in a consumer checkout, with file, line and remedy. Pass `--json` for one JSON object per finding (#73).
+- The [error catalog](docs/ERROR_CATALOG.md) documents every exported error class, with recovery and retry guidance. The test suite checks the catalog against the package exports (#64).
 
 ### Fixed
 

@@ -417,6 +417,7 @@ Codes are part of the public contract: a code is never renamed or reused. A subc
 - [**Architecture**](./ARCHITECTURE.md) - Blueprints of the Hexagonal design.
 - [**Recipes**](./docs/RECIPES.md) - Common patterns for Git-based applications.
 - [**Custom Runners**](./docs/CUSTOM_RUNNERS.md) - One-shot and optional duplex runner contracts.
+- [**Error Catalog**](./docs/ERROR_CATALOG.md) - Public error codes, what each failure leaves trustworthy, and when a retry can help.
 
 ## 📄 License
 
