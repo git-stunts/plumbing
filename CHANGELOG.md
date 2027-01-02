@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `createCommitFromFiles()` now rejects missing or empty `files` with a `ValidationError` before running Git. An empty collection used to fail at `git mktree`, and `null` or `undefined` produced a `TypeError` (git-stunts/plumbing#96).
+
 - **BREAKING** **A command that gave no exit code no longer reports one**: when a deadline or a signal ended git, or git did not start, the error of `execute()` carried a number that git never gave: 1 on Node, 137 on Bun and Deno. Several git commands use exit code 1 for "no", so a caller read a killed `git symbolic-ref --quiet` as "not a symbolic ref" and could replace the ref. `details.code` is now `null` in these cases on every runtime, and `details.signal`, `details.timedOut` or `details.originalError` gives the reason. An exit code that git gave does not change (git-stunts/plumbing#115, git-stunts/plumbing#109, git-stunts/plumbing#110). What changes for a caller:
   - `details.code`, and `code` in the result of `executeStream()`, of a session and of the built-in runners, can be `null`. Compare with `=== 0` or `!== 0`. `code ?? 0` and `code || 0` read `null` as success.
   - The messages are `Git command timed out (SIGKILL)`, `Git command was killed by SIGTERM` and `Git command gave no exit code: <cause>`. `Git command timed out (code …)` no longer exists. The errors of the typed sessions name the same endings.

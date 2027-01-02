@@ -1,4 +1,6 @@
 import GitPlumbing from '../index.js';
+import { ValidationError } from '../errors.js';
+import ShellRunner from '../ShellRunner.js';
 import GitSignature from '../src/domain/value-objects/GitSignature.js';
 import GitSha from '../src/domain/value-objects/GitSha.js';
 import path from 'node:path';
@@ -21,6 +23,59 @@ describe('Git Commit Flow', () => {
 
   afterAll(() => {
     fs.rmSync(repoPath, { recursive: true, force: true });
+  });
+
+  const signature = new GitSignature({
+    name: 'Commit Flow',
+    email: 'commit-flow@example.com',
+    timestamp: 1234567890,
+  });
+
+  for (const [name, files] of [
+    ['an empty object', {}],
+    ['an empty array', []],
+    ['null', null],
+    ['undefined', undefined],
+  ]) {
+    it(`refuses ${name} for files before running git`, async () => {
+      const commands = [];
+      const repo = await GitPlumbing.createRepository({
+        cwd: repoPath,
+        runner: (options) => {
+          commands.push(options.args[0]);
+          return ShellRunner.run(options);
+        },
+      });
+
+      const failure = await repo.createCommitFromFiles({
+        message: 'No files',
+        author: signature,
+        committer: signature,
+        parents: [],
+        files,
+      }).catch((error) => error);
+
+      expect({ errorType: failure.constructor.name, commands }).toEqual({
+        errorType: 'ValidationError',
+        commands: [],
+      });
+      expect(failure).toBeInstanceOf(ValidationError);
+      expect(failure.message).toContain('files');
+    });
+  }
+
+  it('commits files from a non-empty iterable', async () => {
+    const repo = await GitPlumbing.createRepository({ cwd: repoPath });
+    const commit = await repo.createCommitFromFiles({
+      message: 'Files from an iterable',
+      author: signature,
+      committer: signature,
+      parents: [],
+      files: new Set([{ path: 'iterable.txt', content: 'From the iterable.' }]),
+    });
+
+    const content = await git.execute({ args: ['cat-file', '-p', `${commit}:iterable.txt`] });
+    expect(content).toBe('From the iterable.');
   });
 
   it('orchestrates a full commit sequence', async () => {
