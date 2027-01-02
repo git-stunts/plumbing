@@ -83,7 +83,7 @@ async function* readBlobChunks(plumbing, oid) {
     await stream.destroy();
     result = await stream.finished;
   }
-  if (result.timedOut || result.code !== 0) {
+  if (result.timedOut || result.signal || result.error || result.code !== 0) {
     throw new Error('Git did not finish reading the blob');
   }
 }
@@ -97,7 +97,7 @@ In 3.x, a reader could receive the first 128 KiB of a 4 MiB blob and then see a 
 
 - If a deadline cuts off a command or session, reading unfinished stdout now throws a `GitPlumbingError` with `details.timedOut: true`. This applies to `getReader().read()`, `for await` and `collect()`. Use `finished` to retrieve stderr.
 - If a Node stream is destroyed before its end, the read now rejects with its error. If it gave no error, check for `details.code === 'OUTPUT_CLOSED_EARLY'`. Calling `destroy()` on the GitStream yourself is intentional cancellation.
-- Even if stdout ends cleanly, await `finished` and check that `code === 0` and `timedOut` is false. Git may close stdout first and then miss its deadline. Only commit the data after both the read and the command succeed.
+- Even if stdout ends cleanly, await `finished` and require zero exit status with no timeout, signal or start error. Git may close stdout first and then miss its deadline. Only commit the data after both the read and the command succeed.
 
 For example, when reading a blob small enough to collect in memory, let the original read failure propagate after the command finishes.
 
@@ -111,7 +111,7 @@ async function readCompleteBlob(plumbing, oid) {
   } finally {
     result = await stream.finished;
   }
-  if (result.timedOut || result.code !== 0) {
+  if (result.timedOut || result.signal || result.error || result.code !== 0) {
     throw new Error('Git did not finish reading the blob');
   }
   return data;
@@ -122,9 +122,9 @@ For larger data, stream into temporary storage and discard it on either failure.
 
 ## Handle timeouts and signals by their fields
 
-If a status check expected 1 or 137 from a killed process, it now sees `code: null`. Those numbers appeared in older runtime-specific results, including rc.1. In 4.0.0, a deadline, a signal or a failed start returns no Git exit code. Compare with `code === 0` for success and keep `null` distinct. In thrown errors from `execute()` and `executeWithStatus()`, check `err.details.timedOut` for a deadline, `err.details.signal` for the leader's signal when one is known, and `err.details.originalError` for a start failure when available. The corresponding fields on stream and session completion results are `timedOut`, `signal` and `error`.
+If a status check expected 1 or 137 from a killed process, it now sees `code: null`. Those numbers appeared in older runtime-specific results, including rc.1. The built-in runners return no Git exit code for a deadline, a signal or a failed start. Keep `null` distinct from zero. With `executeStream()`, `finished` passes through the custom runner’s result. An older runner can return zero alongside a signal or an error. Reject that result even when stdout ends cleanly. In thrown errors from `execute()` and `executeWithStatus()`, check `err.details.timedOut` for a deadline, `err.details.signal` for the leader's signal when one is known, and `err.details.originalError` for a start failure when available. The corresponding fields on stream and session completion results are `timedOut`, `signal` and `error`.
 
-`executeWithStatus()` still returns Git's actual nonzero exit status when Git exits. It rejects if Git timed out, was killed, or never gave an exit code. Custom runners and session runners should report `code: null` for a deadline or signal and report the signal if known. If you supply custom classifier rules, `test()` receives the signal as its third argument and `create()` receives it in its options. Both receive the nullable code.
+When Git exits, `executeWithStatus()` returns its actual exit status in `status`, including nonzero values. For a classified Git failure from `execute()`, read `details.code`. Both methods reject if Git timed out, was killed, or never gave an exit code. A timeout bypasses custom classifier rules. Custom runners and session runners should report `code: null` for a deadline or signal and report the signal if known. If you supply custom classifier rules, `test()` receives the signal as its third argument and `create()` receives it in its options. Both receive the nullable code.
 
 ## Read real stderr on Bun and Deno
 

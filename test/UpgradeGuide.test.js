@@ -130,6 +130,32 @@ describe('the 4.x upgrade guide', () => {
     await expect(readBlobChunks(injected, '0'.repeat(40)).next()).rejects.toThrow('Git did not finish reading the blob');
   });
 
+  // A 3.x custom runner can close stdout normally and report a signal or start error beside zero.
+  for (const ending of [{ signal: 'SIGTERM' }, { error: new Error('start failed') }, { timedOut: true }]) {
+    const legacy = new GitPlumbing({
+      runner: async () => ({
+        stdoutStream: new ReadableStream({
+          start(controller) {
+            controller.enqueue(Uint8Array.of(1));
+            controller.close();
+          },
+        }),
+        exitPromise: Promise.resolve({ code: 0, timedOut: false, stderr: '', ...ending }),
+      }),
+    });
+    const reason = Object.keys(ending)[0];
+    it(`rejects a collected blob when a custom runner reports zero with ${reason}`, async () => {
+      const { readCompleteBlob } = await load(STREAM_READERS_SECTION, 'readCompleteBlob');
+      await expect(readCompleteBlob(legacy, '0'.repeat(40))).rejects.toThrow('Git did not finish reading the blob');
+    });
+    it(`rejects a streamed blob when a custom runner reports zero with ${reason}`, async () => {
+      const { readBlobChunks } = await load(STREAM_SECTION, 'readBlobChunks');
+      const chunks = readBlobChunks(legacy, '0'.repeat(40));
+      expect((await chunks.next()).value).toEqual(Uint8Array.of(1));
+      await expect(chunks.next()).rejects.toThrow('Git did not finish reading the blob');
+    });
+  }
+
   it('recognises a missing object from a library with its own copy of plumbing', async () => {
     const { readIfPresent } = await load(ERROR_SECTION, 'readIfPresent');
     const ownCopy = await loadErrorsCopy();
