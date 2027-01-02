@@ -45,6 +45,7 @@
   },
   "files": [
     "src",
+    "scripts/check-upgrade-4.js",
     "index.js",
     "ShellRunner.js",
     "sha.js",

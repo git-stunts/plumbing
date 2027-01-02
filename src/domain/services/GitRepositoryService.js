@@ -10,6 +10,10 @@ import GitBlob from '../entities/GitBlob.js';
 import GitTree from '../entities/GitTree.js';
 import GitTreeEntry from '../entities/GitTreeEntry.js';
 import GitCommit from '../entities/GitCommit.js';
+import ValidationError from '../errors/ValidationError.js';
+import { CommitFilesSchema } from '../schemas/CommitFilesSchema.js';
+
+const CREATE_COMMIT_FROM_FILES = 'GitRepositoryService.createCommitFromFiles';
 
 /**
  * GitRepositoryService provides high-level operations on a Git repository.
@@ -35,9 +39,10 @@ export default class GitRepositoryService {
    * @param {import('../value-objects/GitSignature.js').default} options.author
    * @param {import('../value-objects/GitSignature.js').default} options.committer
    * @param {import('../value-objects/GitSha.js').default[]} options.parents
-   * @param {Array<{path: string, content: string|Uint8Array, mode: string}>} options.files
+   * @param {Array<{path: string, content: string|Uint8Array, mode?: string}>} options.files - At least one file.
    * @param {number} [options.concurrency=10] - Max parallel blob write operations.
    * @returns {Promise<GitSha>} The resulting commit SHA.
+   * @throws {ValidationError} If files is missing or empty, or a path is invalid.
    */
   async createCommitFromFiles({ 
     branch, 
@@ -51,11 +56,18 @@ export default class GitRepositoryService {
     // Every path is read once and checked before any blob is written, so a
     // path the tree would refuse starts no git at all, and the path checked is
     // the path written (git-stunts/plumbing#84).
-    const remainingFiles = Array.from(files, (file, index) => {
+    const remainingFiles = Array.from(files ?? [], (file, index) => {
       const { path, content, mode } = file;
-      GitTreeEntry.assertPath(path, 'GitRepositoryService.createCommitFromFiles', index);
+      GitTreeEntry.assertPath(path, CREATE_COMMIT_FROM_FILES, index);
       return { path, content, mode };
     });
+    const filesCheck = CommitFilesSchema.safeParse(remainingFiles);
+    if (!filesCheck.success) {
+      throw new ValidationError(filesCheck.error.issues[0].message, CREATE_COMMIT_FROM_FILES, {
+        field: 'files',
+        errors: filesCheck.error.issues,
+      });
+    }
 
     const entries = [];
     

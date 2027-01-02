@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/check-upgrade-4.js` reports likely 4.x upgrade hazards in a consumer checkout, with file, line and remedy. Pass `--json` for one JSON object per finding (#73).
+- The [error catalog](docs/ERROR_CATALOG.md) documents every exported error class, with recovery and retry guidance. The test suite checks the catalog against the package exports (#64).
+
 ### Fixed
 
+- `createCommitFromFiles()` now rejects missing or empty `files` with a `ValidationError` before running Git. An empty collection used to fail at `git mktree`, and `null` or `undefined` produced a `TypeError` (git-stunts/plumbing#96).
 - **BREAKING** A deadline that interrupts stdout now fails the read with `GitPlumbingError` and `details.timedOut: true`. A command or session used to give a reader only the bytes received so far and report a clean end. Stderr still ends cleanly. Await `finished` and check `code` and `timedOut` even after a successful read (git-stunts/plumbing#93).
 - **BREAKING** When a Node stream is destroyed before its end, `GitStream.getReader().read()` now rejects with the stream error or with `GitPlumbingError` and `details.code: 'OUTPUT_CLOSED_EARLY'`. It used to report `done`. Async iteration and `collect()` now report the same typed error for an unexplained close. This includes a subprocess pipe that closes before it reaches its end. A pending read also rejects if the source was destroyed with `emitClose: false`, which previously left the read waiting indefinitely. Intentional cancellation is unchanged (git-stunts/plumbing#97).
 - **BREAKING** **A name that contains `lock` is no longer a locked repository**: git puts the names of paths and refs in its messages, and exit code 128 with the text `lock` anywhere gave `GitRepositoryLockedError`. So `git cat-file blob HEAD:docs/lock.md` for a missing path ran three times and reported a lock. plumbing now reads only what git itself says about a lock: a lock file that exists, or a ref that git cannot lock (git-stunts/plumbing#112). What changes for a caller:
@@ -23,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A custom runner that reports a number together with `timedOut: true`, a `signal` or an `error` gets the same treatment, also for 0 and for 128 with lock text in stderr. It should report `null`.
   - A custom rule of `GitErrorClassifier` receives `null` as the code of such a command, so a rule that matched 137 no longer matches. `test(code, stderr, signal)` now receives the signal, and `create()` too. Which built-in failures are retried does not change.
 - **BREAKING** **A session whose process did not exit is never a success**: when a custom session runner reported `code: 0` together with a `signal`, `changedFiles()` returned an empty or partial list as a complete one, a merge-tree batch returned its answers, and `close()` of a mktree, cat-file, update-ref or fast-import session resolved. Each one now rejects and names the signal. `finished` of a `CommandSession` has `code: null` when the runner reports a `signal` or `timedOut: true`, whatever number it reports. `terminate()` and `abort()` still resolve. The built-in runners already report `null`, so nothing changes for them (git-stunts/plumbing#116).
+
+### Security
+
+- `writeTree()` reads and validates each entry's mode and object id once when it builds `git mktree` input. An invalid mode or malformed id set after construction raises `ValidationError` before any Git process starts. The same id is checked against the repository's object format before `git mktree` runs. The entry type comes from the validated mode, including `commit` for gitlinks (git-stunts/plumbing#95).
 
 ## [4.0.0-rc.2] - 2026-12-29
 

@@ -3,11 +3,15 @@
  */
 
 import GitSha from '../value-objects/GitSha.js';
+import GitFileMode from '../value-objects/GitFileMode.js';
 import GitObjectType from '../value-objects/GitObjectType.js';
 import GitTreeEntry from './GitTreeEntry.js';
 import ValidationError from '../errors/ValidationError.js';
+import { GitTreeEntrySchema } from '../schemas/GitTreeEntrySchema.js';
 import { GitTreeSchema } from '../schemas/GitTreeSchema.js';
 import MktreePathEncoder from '../services/MktreePathEncoder.js';
+
+const MKTREE_ENTRY_FIELDS = GitTreeEntrySchema.pick({ mode: true, sha: true });
 
 /**
  * @typedef {import('../schemas/GitTreeSchema.js').GitTree} GitTreeData
@@ -103,24 +107,47 @@ export default class GitTree {
   /**
    * Serializes the tree entries into the format expected by `git mktree`.
    * Format: <mode> <type> <sha>\t<path>
-   *
-   * The type is the one the mode names (`tree`, `commit` for a gitlink, or
-   * `blob`), since `git mktree` refuses a line whose type and mode disagree.
    * @returns {string}
-   * @throws {ValidationError} For an entry whose path holds a newline or a NUL
-   * byte, even one written into the entry after it was built, since git would
-   * read the rest of that line as another entry (git-stunts/plumbing#84).
-   * Each path is read once, so the path checked is the path written, and a
-   * path that starts with `"` is C-quoted so git does not unquote it.
+   * @throws {ValidationError} For an invalid entry.
    */
   toMktreeFormat() {
-    return this._entries
-      .map((entry, index) => {
-        const path = entry.path;
-        GitTreeEntry.assertPath(path, 'GitTree.toMktreeFormat', index);
-        return `${entry.mode} ${entry.type()} ${entry.sha}\t${MktreePathEncoder.encode(path)}`;
-      })
-      .join('\n') + '\n';
+    return this.prepareMktreeInput().input;
+  }
+
+  /**
+   * Captures the input and its named object ids for the repository format check.
+   * Each entry field is read once. The mode names the type (`tree`, `commit`
+   * for a gitlink, or `blob`), and the ids checked are the ids sent to git.
+   *
+   * Paths with a newline or a NUL byte are refused (git-stunts/plumbing#84).
+   * A path that starts with `"` is C-quoted so git does not unquote it.
+   * @returns {{ input: string, ids: Array<[string, string]> }}
+   * @throws {ValidationError} For an invalid entry.
+   */
+  prepareMktreeInput() {
+    const operation = 'GitTree.toMktreeFormat';
+    const ids = [];
+    const lines = this._entries.map((entry, index) => {
+      const path = entry.path;
+      GitTreeEntry.assertPath(path, operation, index);
+
+      const { mode, sha } = entry;
+      const result = MKTREE_ENTRY_FIELDS.safeParse({
+        mode: mode instanceof GitFileMode ? mode.toString() : mode,
+        sha: sha instanceof GitSha ? sha.toString() : sha,
+      });
+      if (!result.success) {
+        throw new ValidationError(`Invalid tree entry: ${result.error.issues[0].message}`, operation, {
+          index,
+          errors: result.error.issues,
+        });
+      }
+
+      const type = new GitFileMode(result.data.mode).getObjectType();
+      ids.push([`entries[${index}].sha`, result.data.sha]);
+      return `${result.data.mode} ${type} ${result.data.sha}\t${MktreePathEncoder.encode(path)}`;
+    });
+    return { input: lines.join('\n') + '\n', ids };
   }
 
   /**
